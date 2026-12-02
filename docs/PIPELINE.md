@@ -220,6 +220,10 @@ the chain enters the container for the rest.
   10x110, on C12, d and He4 (Z/A = 1/2).
 - **Q^2 slices** run one after the other, each with its own seed (`seed + i`)
   and attempts; each normalizes by its own attempts, so disjoint slices add.
+- **B0 tracker studies** need two options that only `run_eic_sim.sh` has, not the
+  config: `--b0-full-field`, because the light-ion lattices scale the B0 dipole down
+  with the other magnets, and `--unweight N`, which simulates N events of nearly equal
+  weight instead of thousands that hardly count. Both are described in `--help`.
 - **Software** is recorded per slice in `run.json` and shown under "Software".
   Empty paths resolve to `$EPIC_INSTALL`, `$EICRECON_INSTALL`, `$EIC_SHELL` and
   `$FIELDMAPS`, else to the container's nightly geometry and EICrecon. That

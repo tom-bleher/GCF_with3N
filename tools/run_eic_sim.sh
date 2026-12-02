@@ -18,6 +18,10 @@
 #   --max-events N        convert at most N events (smoke tests)
 #   --unweight N          simulate about N events of nearly equal weight instead of every event that passes the
 #                         cuts (gcf2hepmc.py --unweight). Generation is cheap next to npsim: use many attempts
+#   --b0-full-field       keep the B0 dipole at its design 1.18 T, for B0 tracker studies. The light-ion lattices
+#                         scale every magnet down (0.35 T at 5x41, 0.95 T at 10x110) for lack of real ion lattices,
+#                         but the B0 is meant to stay fixed at all energies (EIC CDR; eic/epic#508). Uses the 41 and
+#                         100 GeV proton lattices, whose other magnets are wrong for ions: no RP, OMD or ZDC results
 #   --chunk-size N        events per npsim/eicrecon job (default 500)
 #   --jobs N              parallel npsim jobs (default 64; up to ~2.5 GB each single-threaded)
 #   --sim-threads N       Geant4 threads per npsim job (default 1). Many jobs of a few threads use the
@@ -69,7 +73,8 @@
 #   FIELDMAPS         directory linked as ./fieldmaps in every job (default ~/eic/fieldmaps)
 #   EPIC_CONFIG       detector config (default epic_craterlake_5x41 for 5x41, epic_craterlake_10x110_H2 for 10x110)
 #   FIELD             beamline field file swapped into the config (default fields/beamline_5x41_He4.xml for
-#                     5x41; none for 10x110, whose H2 config already has the Z/A = 1/2 field)
+#                     5x41; none for 10x110, whose H2 config already has the Z/A = 1/2 field).
+#                     --b0-full-field sets it
 #   AB_PRESET         abconv preset (default ip6_hidiv_41x5 / ip6_eAu_110x10). abconv has no light-ion
 #                     preset, so C12, d and He4 borrow one, an approximation: 25 mrad crossing angle
 #                     plus 0.1 mrad vertical, that preset's ion divergence and bunch length, no
@@ -92,7 +97,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GCF=$(cd "$HERE/.." && pwd)
 
-BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 GCOMP=off BEAM_NUCLEON=1 UNWEIGHT=""
+BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 GCOMP=off BEAM_NUCLEON=1 UNWEIGHT="" B0_FULL=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --beams) BEAMS=$2; shift 2 ;;
@@ -103,6 +108,7 @@ while [[ $# -gt 0 ]]; do
     --seed) SEED=$2; shift 2 ;;
     --max-events) MAXEV=$2; shift 2 ;;
     --unweight) UNWEIGHT=$2; shift 2 ;;
+    --b0-full-field) B0_FULL=1; shift ;;
     --chunk-size) CHUNK=$2; shift 2 ;;
     --jobs) JOBS=$2; shift 2 ;;
     --sim-threads) STHREADS=$2; shift 2 ;;
@@ -128,6 +134,10 @@ die() { echo "run_eic_sim: $*" >&2; exit 2; }
 [[ $STAGE == all || $STAGE == gen ]] && [[ -z $ATTEMPTS ]] && die "--attempts is required"
 [[ $Q2 =~ ^[0-9.]+:[0-9.]+$ ]] && awk -F: '{exit !($1 >= 0 && $2 > $1)}' <<< "$Q2" || die "--q2 must be MIN:MAX with 0 <= MIN < MAX"
 case "$ION" in C12) Z=6 N=6 ;; d) Z=1 N=1 ;; He4) Z=2 N=2 ;; *) die "--ion must be C12, d or He4 (Z/A = 1/2)" ;; esac
+if [[ $B0_FULL == 1 ]]; then
+  [[ -z ${FIELD:-} ]] || die "--b0-full-field and FIELD=$FIELD both choose the lattice"
+  case "$BEAMS" in 5x41) FIELD=fields/beamline_5x41.xml ;; 10x110) FIELD=fields/beamline_10x100.xml ;; esac
+fi
 case "$BEAMS" in
   5x41)   : "${EPIC_CONFIG:=epic_craterlake_5x41}" "${FIELD=fields/beamline_5x41_He4.xml}" "${AB_PRESET:=ip6_hidiv_41x5}" ;;
   10x110) : "${EPIC_CONFIG:=epic_craterlake_10x110_H2}" "${FIELD=}" "${AB_PRESET:=ip6_eAu_110x10}" ;;
