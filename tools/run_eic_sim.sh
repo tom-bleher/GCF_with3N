@@ -16,6 +16,8 @@
 #                         slice's events normalize by its own attempts, and slices add.
 #   --seed S              genQE seed (default 1); npsim chunk i uses S*100000 + i + 1
 #   --max-events N        convert at most N events (smoke tests)
+#   --unweight N          simulate about N events of nearly equal weight instead of every event that passes the
+#                         cuts (gcf2hepmc.py --unweight). Generation is cheap next to npsim: use many attempts
 #   --chunk-size N        events per npsim/eicrecon job (default 500)
 #   --jobs N              parallel npsim jobs (default 64; up to ~2.5 GB each single-threaded)
 #   --sim-threads N       Geant4 threads per npsim job (default 1). Many jobs of a few threads use the
@@ -90,7 +92,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GCF=$(cd "$HERE/.." && pwd)
 
-BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 GCOMP=off BEAM_NUCLEON=1
+BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 GCOMP=off BEAM_NUCLEON=1 UNWEIGHT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --beams) BEAMS=$2; shift 2 ;;
@@ -100,6 +102,7 @@ while [[ $# -gt 0 ]]; do
     --q2) Q2=$2; shift 2 ;;
     --seed) SEED=$2; shift 2 ;;
     --max-events) MAXEV=$2; shift 2 ;;
+    --unweight) UNWEIGHT=$2; shift 2 ;;
     --chunk-size) CHUNK=$2; shift 2 ;;
     --jobs) JOBS=$2; shift 2 ;;
     --sim-threads) STHREADS=$2; shift 2 ;;
@@ -221,7 +224,7 @@ if [[ $STAGE == all || $STAGE == gen ]]; then
   printf '%s\n' "${CMD[*]:1} $GEN_ARGS" | sed "s#$GCF/##g" > generator.txt
   printf '%s\n' "$GEN $ESTAR $GEN_ARGS" > generator_short.txt
   # shellcheck disable=SC2086
-  "$GCF/tools/gcf2hepmc.py" gen.root gen.hepmc3 --beams "$BEAMS" --ion "$ION" $CUTS "${CONV_ARGS[@]}" ${MAXEV:+-n $MAXEV} | tee -a run.log
+  "$GCF/tools/gcf2hepmc.py" gen.root gen.hepmc3 --beams "$BEAMS" --ion "$ION" $CUTS "${CONV_ARGS[@]}" ${UNWEIGHT:+--unweight $UNWEIGHT} ${MAXEV:+-n $MAXEV} | tee -a run.log
   # the vendored GENIE tree is rebuilt in place, so judge cleanliness on everything else
   { git -C "$GCF" rev-parse HEAD
     echo "modified_outside_genie=$(git -C "$GCF" status --porcelain -- . ':!src/programs/genQE_FSI/Generator-R-3_06_02' | wc -l)"
