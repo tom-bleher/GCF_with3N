@@ -149,6 +149,10 @@ def parse_args():
     ap.add_argument("--q2-max", type=float, help="keep Q2 < this [GeV^2]")
     ap.add_argument("--xb-min", type=float, help="keep xB > this (xB = Q2 / 2 m_p nu)")
     ap.add_argument("--no-remnant", action="store_true", help="do not write the A-2 remnant nucleus (genQE input)")
+    ap.add_argument("--unweight", type=int, metavar="N",
+                    help="even out the weights before the costly simulation: keep about N of the passing events, each with "
+                         "probability min(1, w / w_ref), at weight max(w, w_ref). w_ref is chosen for N and stored in the "
+                         "JSON file. Cross sections are unchanged on average")
     ap.add_argument("--first", type=int, default=0, help="first tree entry to consider")
     ap.add_argument("-n", "--max-events", type=int, help="write at most this many events")
     args = ap.parse_args()
@@ -291,6 +295,18 @@ def main():
         sel &= q2 < args.q2_max
     if args.xb_min is not None:
         sel &= xb > args.xb_min
+    n_pass, unweight = int(sel.sum()), None
+    if args.unweight and n_pass > args.unweight:
+        ws = w[sel]
+        lo, hi = 0.0, float(ws.sum()) / args.unweight  # the expected count falls with w_ref and is at most N at hi
+        for _ in range(100):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if np.minimum(1.0, ws / mid).sum() > args.unweight else (lo, mid)
+        sel[sel] = np.random.default_rng((seed or 0) * 1000 + 194).random(n_pass) * hi < ws
+        w = np.maximum(w, hi)
+        ws = w[sel]
+        unweight = {"target": args.unweight, "w_ref": hi, "kept": int(sel.sum()), "above_w_ref": int((ws > hi).sum()),
+                    "max_over_w_ref": float(ws.max() / hi), "n_eff": float(ws.sum() ** 2 / (ws**2).sum())}
     idx = np.flatnonzero(sel)[: args.max_events]
 
     # Final-state particles per selected entry, as (pdg, px, py, pz, E, m) in the rest frame.
@@ -419,7 +435,8 @@ def main():
         "cuts": {"q2_min": args.q2_min, "q2_max": args.q2_max, "xb_min": args.xb_min,
                  "xb_definition": "Q2 / (2 m_p nu), m_p = 0.938272 GeV"},
         "entries_scanned": int(len(w)),
-        "entries_passing": int(sel.sum()),
+        "entries_passing": n_pass,
+        "unweight": unweight,
         "events_written": int(len(idx)),
         "first_entry": args.first,
         "attempts": attempts,
@@ -445,8 +462,11 @@ def main():
         info["note"] = "event count capped by --max-events: sigma_written_nb covers the written events only"
     Path(args.output + ".json").write_text(json.dumps(info, indent=2) + "\n")
     sigma = f"{info['sigma_written_nb']:.4g} nb" if info["sigma_written_nb"] is not None else "n/a (attempts unknown)"
-    print(f"{args.input}: {sel.sum()} of {len(w)} entries pass, wrote {len(idx)} events to {args.output} "
+    print(f"{args.input}: {n_pass} of {len(w)} entries pass, wrote {len(idx)} events to {args.output} "
           f"(E_IRF = {e_run:.3f} GeV, gamma = {frame.g:.3f}, sigma = {sigma})")
+    if unweight:
+        print(f"  unweighted: kept {unweight['kept']}, worth {unweight['n_eff']:.0f} events of equal weight; "
+              f"{unweight['above_w_ref']} are above w_ref, by up to {unweight['max_over_w_ref']:.1f}x")
     if skipped_remnant:
         print(f"  unbound A-2 remnants not written: {skipped_remnant}")
     if d_above_pn:

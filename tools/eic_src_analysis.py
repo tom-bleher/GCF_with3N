@@ -441,7 +441,10 @@ def extract(run, jobs):
     q2 = 2 * e_irf * (ee - pe[:, 2])
     nu = e_irf - ee
     xb = q2 / (2 * 0.938272 * nu)
-    out = {"num": num, "w_nb": g["weight"][num] / conv["attempts"], "q2": q2, "xb": xb}
+    w = g["weight"][num]
+    if conv.get("unweight"):  # gcf2hepmc.py --unweight kept each event with probability min(1, w / w_ref)
+        w = np.maximum(w, conv["unweight"]["w_ref"])
+    out = {"num": num, "w_nb": w / conv["attempts"], "q2": q2, "xb": xb}
     if run_kind == "DIS":
         out["lead_type"] = g["lead_type"][num]  # the struck nucleon (no final-state leading nucleon)
     if run_kind == "2N":
