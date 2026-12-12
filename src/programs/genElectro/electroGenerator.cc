@@ -26,13 +26,13 @@ electroGenerator::~electroGenerator()
 {
 }
 
-void electroGenerator::generate_event(double &weight, int &meson_type, int &baryon_type, int &rec_type, TLorentzVector& vk_target, TLorentzVector &vMeson_target, TLorentzVector &vBaryon_target, TLorentzVector &vRec_target, TLorentzVector &vAm2_target, double &r)
+void electroGenerator::generate_event(double &weight, int &meson_type, int &baryon_type, int &lead_type, int &rec_type, TLorentzVector& vk_target, TLorentzVector &vMeson_target, TLorentzVector &vBaryon_target, TLorentzVector &vRec_target, TLorentzVector &vAm2_target, double &r)
 {
   // Start with weight 1. Only multiply terms to weight. If trouble, set weight=0.
   weight = 1.;
 
   // Decide what kind of proton or neutron pair we are dealing with
-  int lead_type = (myRand->Rndm() > 0.5) ? pCode:nCode;
+  lead_type = (myRand->Rndm() > 0.5) ? pCode:nCode;
   rec_type = (myRand->Rndm() > 0.5) ? pCode:nCode;
   weight *= 4.;
 

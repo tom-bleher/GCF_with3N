@@ -41,7 +41,9 @@
 #   --reco-threads N      eicrecon threads per job (default 1)
 #   --generator G         genQE (default; SRC pairs, no FSI) or genQE_FSI (GENIE FSI; with
 #                         --gen-args "-n" no FSI, with "-F 0.25" single-nucleon mean field),
-#                         genDIS (DIS off an SRC pair, CT18NN PDFs; use --no-cuts), or genQE_3N_FSI
+#                         genDIS (DIS off an SRC pair, CT18NN PDFs; use --no-cuts), genElectro (J/psi
+#                         electroproduction off an SRC pair, remnant in its ground state; use --no-cuts, and see
+#                         --nu), or genQE_3N_FSI
 #                         (3N SRC; --attempts is then the number of accepted events; "-n" for no FSI)
 #   --gen-args "ARGS"     extra generator flags. E* sampling (-M) is added for A > 4 SRC runs (4He runs
 #                         at E* = 0; Pybus et al. 2020, doi:10.1016/j.physletb.2020.135429, varied the
@@ -59,6 +61,11 @@
 #                         by tools/build_eic.sh or inside eic-shell with cmake -S tools/hadronize -B
 #                         tools/hadronize/build && cmake --build tools/hadronize/build). Without it the event has the
 #                         electron, the recoil and the remnant only. Not with --deexcite beagle
+#   --nu MIN:MAX          genElectro: photon energy in the target rest frame [GeV], default 6:40. The threshold off a
+#                         nucleon at rest is 8.2. Its weights are very uneven: 100k attempts are worth about 30
+#                         events, so use millions of attempts with --unweight
+#   --jpsi-decay ee|mumu|ll
+#                         genElectro: lepton pair of the J/psi (default ll, both); the branching ratio is in the weight
 #   --genie-compound on|off
 #                         GENIE hN compound-nucleus / pre-equilibrium fate for genQE_FSI and genQE_3N_FSI
 #                         (default off: GENIE R-3_08_00 withdrew it as experimental, #156). Applied as a copy of
@@ -118,7 +125,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GCF=$(cd "$HERE/.." && pwd)
 
-BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 HAD=0 GCOMP=off BEAM_NUCLEON=1 UNWEIGHT="" B0_FULL=0
+BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 HAD=0 NU=6:40 JPSI=ll GCOMP=off BEAM_NUCLEON=1 UNWEIGHT="" B0_FULL=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --beams) BEAMS=$2; shift 2 ;;
@@ -143,6 +150,8 @@ while [[ $# -gt 0 ]]; do
                 if [[ ${2:-} == geant4 || ${2:-} == beagle ]]; then DEEX=$2; shift; fi
                 shift ;;
     --hadronize) HAD=1; shift ;;
+    --nu) NU=$2; shift 2 ;;
+    --jpsi-decay) JPSI=$2; shift 2 ;;
     --stage) STAGE=$2; shift 2 ;;
     --genie-compound) GCOMP=$2; shift 2 ;;
     --no-beam-nucleon) BEAM_NUCLEON=0; shift ;;
@@ -204,7 +213,7 @@ DEEX_BIN=$GCF/tools/deexcite/build/deexcite
 : "${BEAGLESYS:=$HOME/src/BeAGLE}" "${FLUPRO:=$HOME/src/beagle-deps/fluka}" "${LHAPATH:=$HOME/src/beagle-deps/lhapdf5/share/lhapdf/PDFsets}"
 if [[ $DEEX != 0 ]]; then
   [[ $GEN == genQE || $GEN == genDIS || ( $GEN == genQE_FSI && $DEEX == geant4 ) ]] \
-    || die "--deexcite needs a remnant in the event: genQE or genDIS, or genQE_FSI with geant4"
+    || die "--deexcite needs an excited remnant in the event: genQE or genDIS, or genQE_FSI with geant4"
   if [[ $DEEX == geant4 ]]; then
     [[ -x $DEEX_BIN ]] || die "--deexcite: build tools/deexcite inside eic-shell first (see --help)"
   else
@@ -240,15 +249,19 @@ if [[ $STAGE == all || $STAGE == hepmc || $STAGE == gen ]]; then
   fi
   E_IRF=$("$GCF/tools/gcf2hepmc.py" --beams "$BEAMS" --ion "$ION" --print-ebeam-irf)
   printf 'QSq %s %s\n' "${Q2%%:*}" "${Q2##*:}" > ps.txt
-  case "$GEN" in genQE|genQE_FSI|genDIS|genQE_3N_FSI) ;; *) die "--generator must be genQE, genQE_FSI, genDIS or genQE_3N_FSI" ;; esac
+  case "$GEN" in
+    genQE|genQE_FSI|genDIS|genQE_3N_FSI) ;;
+    genElectro) printf 'nu %s %s\n' "${NU%%:*}" "${NU##*:}" >> ps.txt ;;
+    *) die "--generator must be genQE, genQE_FSI, genDIS, genElectro or genQE_3N_FSI" ;;
+  esac
   # E* of the A-2 remnant (-M) only exists for an SRC pair in a nucleus with A > 4: for the
   # deuteron it would give the empty remnant a mass, and for 4He it would turn the A-2 = 2 pn
   # remnant into a deuteron with mass m_d + E* (about 17 MeV), which does not exist; pp and nn are
   # unbound either way. E* = 0 is the edge of the 0-10 MeV band Pybus et al. 2020 (4He(e,e'pN) with
   # GCF, arXiv:2003.02318, doi:10.1016/j.physletb.2020.135429) used as a systematic for the 4He
   # A-2 system, which gcfNucleus mirrors with Estar_max = 0.010 under -r; that band is not applied
-  # here. The mean field (-F) has no pair, and genQE_3N_FSI has no -M.
-  ESTAR="-M"; { (( Z + N <= 4 )) || [[ $GEN == genQE_3N_FSI || " $GEN_ARGS " == *" -F "* ]]; } && ESTAR=""
+  # here. The mean field (-F) has no pair, and genQE_3N_FSI and genElectro have no -M.
+  ESTAR="-M"; { (( Z + N <= 4 )) || [[ $GEN == genQE_3N_FSI || $GEN == genElectro || " $GEN_ARGS " == *" -F "* ]]; } && ESTAR=""
   if [[ $GEN == genQE_FSI || $GEN == genQE_3N_FSI ]]; then
     F=$GCF/src/programs/genQE_FSI
     # the hN compound-nucleus fate (#156) set explicitly in a run-local copy of the override, first on GXMLPATH
@@ -268,6 +281,9 @@ if [[ $STAGE == all || $STAGE == hepmc || $STAGE == gen ]]; then
       CMD=("$SUITE_DIR/genDIS/genDIS" "$Z" "$N" "$E_IRF" "$GCF/src/libraries/cross_sections/CTEQ/ct18nn.00.pds"
            gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED")
       [[ $HAD == 0 ]] || CONV_ARGS+=(--struck-system) ;;
+    genElectro)
+      CMD=("$SUITE_DIR/genElectro/genElectro" "$Z" "$N" "$E_IRF" gen.root "$ATTEMPTS" -P ps.txt -S "$SEED")
+      CONV_ARGS+=(--jpsi-decay "$JPSI") ;;
     genQE_3N_FSI)
       # the rest-frame electron scatters by a fraction of a degree; the window scales as 1/E_IRF
       # (0.1-1.5 deg at 5x41 and 0.02-0.28 deg at 10x110 cover the Q2 = 3-25 GeV^2 phase space)
@@ -510,6 +526,7 @@ run = {
                  else (o / "generator.txt").read_text().split() if (o / "generator.txt").exists() else ["genQE", "-M"],
     "generator_command": (o / "generator.txt").read_text().strip() if (o / "generator_short.txt").exists() else None,
     "q2_range_GeV2": [float(x) for x in (o / "ps.txt").read_text().split()[1:3]] if (o / "ps.txt").exists() else None,
+    "phase_space": (o / "ps.txt").read_text().split("\n")[:-1] if (o / "ps.txt").exists() else None,
     "gcf": (o / "gcf_version.txt").read_text().split() if (o / "gcf_version.txt").exists() else None,
     "converter": json.loads((o / "gen.hepmc3.json").read_text()) if (o / "gen.hepmc3.json").exists() else None,
     "hadronization": json.loads((o / "gen_had.hepmc3.json").read_text()) if (o / "gen_had.hepmc3.json").exists() else None,
