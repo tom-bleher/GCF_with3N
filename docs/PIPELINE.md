@@ -275,6 +275,32 @@ and 3-5.5 core-seconds per event, least at 5x41).
 A chunk that fails stops the run with a message naming its log; "Resume" (or
 `--resume`) keeps finished slices and chunks and runs only what did not succeed.
 
+### Input files for a simulation campaign
+
+`tools/campaign_files.py` packages events as ePIC's
+[input requirements](https://eic.github.io/epic-prod/documentation/input_preprocessing.html)
+ask: `hepmc3.tree.root` files, after the afterburner, in the prescribed directories and
+under the prescribed names, with a README and a `manifest.json` (every run's record,
+the cross sections and checksums). Inside eic-shell:
+
+```bash
+tools/build_eic.sh
+tools/run_eic_sim.sh --stage hepmc --beams 9x166 --ion He3 --q2 3:5 --attempts 1000000 --unweight 3000 --out w/he3
+tools/campaign_files.py w/he3 --dev --out campaign      # --dev: test files, named after the commit
+npsim --compactFile ... --inputFiles campaign/SRC-QE/GCFdev-.../eHe3/9x166/q2_3to5/..._run001.hepmc3.tree.root ...
+```
+
+- Files for a campaign need a **release tag** (`--tag GCF1.0.0`) at the commit that
+  generated them, with a clean tree. ePIC's scheme is major for changes that
+  invalidate earlier files, minor for changes that make them less ideal, and patch
+  for changes that don't matter to them.
+- `tools/campaigns/early_science.sh` is the steering script for the early-science
+  light ions, d at 9x130 and 3He at 9x166.
+- Events carry the generator weight and the cross section in pb **per nucleus**. The
+  README in each release says how to normalize.
+- EICrecon takes the hadron beam from a nucleon, so each event has one with the
+  nucleus momentum / A, a proton or a neutron as the electron hit one or the other.
+
 ## The web interface
 
 [GUI.md](GUI.md) is the guide to using it. In brief:
