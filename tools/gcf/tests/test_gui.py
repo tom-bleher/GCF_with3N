@@ -1219,6 +1219,15 @@ class TestEicStage(GuiCase):
         with self.assertRaises(config.ConfigError):     # one target for all beam settings of a run
             config.validate(self.config(beams=["9x130", "9x166"], ion="d"))
 
+    def test_hadronization_is_for_dis_only(self):
+        from gcf import config, runner
+        for on in (False, True):
+            eic = config.validate(self.config(sample="dis", hadronize=on))["eic"]
+            self.assertEqual("--hadronize" in runner.eic_sim_args(eic, "5x41", 3, 5, 7, "never", "gen"), on)
+        for bad in (dict(sample="src"), dict(sample="fsi"), dict(sample="dis", deexcite="beagle")):
+            with self.subTest(bad), self.assertRaises(config.ConfigError):
+                config.validate(self.config(hadronize=True, **bad))
+
     def test_it_counts_towards_the_cpu_limit(self):
         from gcf import gui
         self.assertEqual(gui.App.cpus_of_config({"run": {"stages": ["eic"]}, "eic": {"sim_jobs": 4, "sim_threads": 8, "reco_jobs": 6}}), 32)

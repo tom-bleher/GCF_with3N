@@ -1,4 +1,4 @@
-# A few events through the whole ePIC chain on the eic-shell container, at each light-ion setting:
+# A few events through the whole ePIC chain on the eic-shell container, at each light-ion setting, and for hadronized DIS:
 # build the generators, generate, convert, afterburn, npsim, eicrecon, extract, check (tools/validation/check_eic_run.py),
 # and package the events as campaign input (tools/campaign_files.py, which reads its files back).
 # The container is a nightly that changes under us, hence also the weekly run.
@@ -19,6 +19,7 @@ on:
       - tools/*.py
       - tools/*.sh
       - tools/deexcite/**
+      - tools/hadronize/**
       - tools/validation/check_eic_run.py
   push:
     branches: [master]
@@ -53,6 +54,7 @@ jobs:
           - { name: C12_5x41, args: --beams 5x41 --ion C12 --deexcite geant4 }
           - { name: d_9x130, args: --beams 9x130 --ion d }
           - { name: He3_9x166, args: --beams 9x166 --ion He3 }
+          - { name: DIS_d_10x110, args: --beams 10x110 --ion d --generator genDIS --no-cuts --hadronize }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7

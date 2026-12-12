@@ -5,9 +5,10 @@
 #   eic-shell
 #   tools/build_eic.sh [JOBS]
 #
-# Builds genQE (the 2N generator the chain uses, without GENIE), the generator suite and tools/deexcite, into
-# $GCF_EIC_BUILD (default build/eic) and tools/deexcite/build. The GENIE generators (genQE_FSI, genQE_3N_FSI)
-# are not built: the container has no GENIE, so those samples still need the host build of ./install.sh.
+# Builds genQE (the 2N generator the chain uses, without GENIE), the generator suite, tools/deexcite and
+# tools/hadronize, into $GCF_EIC_BUILD (default build/eic) and tools/{deexcite,hadronize}/build. The GENIE
+# generators (genQE_FSI, genQE_3N_FSI) are not built: the container has no GENIE, so those samples still need the
+# host build of ./install.sh.
 set -euo pipefail
 GCF=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 : "${GCF_EIC_BUILD:=$GCF/build/eic}"
@@ -19,4 +20,6 @@ cmake -S "$GCF/src/programs/genQE_FSI" -B "$GCF_EIC_BUILD/genQE_FSI" -DUSE_FSI=O
 cmake --build "$GCF_EIC_BUILD/genQE_FSI" -j "$JOBS" --target genQE
 cmake -S "$GCF/tools/deexcite" -B "$GCF/tools/deexcite/build"
 cmake --build "$GCF/tools/deexcite/build" -j "$JOBS"
+cmake -S "$GCF/tools/hadronize" -B "$GCF/tools/hadronize/build"
+cmake --build "$GCF/tools/hadronize/build" -j "$JOBS"
 echo "build_eic: done; tools/run_eic_sim.sh now runs inside this container"

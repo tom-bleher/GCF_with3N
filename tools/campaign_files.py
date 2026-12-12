@@ -31,7 +31,7 @@ CONTENT = {  # final state in the order it is written, for the README
     "genQE": "scattered electron, leading (struck) nucleon, recoil nucleon, A-2 remnant if bound",
     "genQE_FSI": "scattered electron, nucleons and pions after GENIE's cascade, residual nucleus",
     "genQE_3N_FSI": "scattered electron, then the nucleons (after GENIE's cascade without -n); the A-3 remnant is not written",
-    "genDIS": "scattered electron, recoil nucleon, A-2 remnant if bound; the struck nucleon's hadrons are not written",
+    "genDIS": "scattered electron, recoil nucleon, A-2 remnant if bound",
 }
 
 CPP = r"""
@@ -128,7 +128,8 @@ def read_run(d):
     commit, modified = r["gcf"][0], int(r["gcf"][1].split("=")[1])
     soft = r["container"]
     same = {"generator": r["generator"], "beams": r["beams"], "ion": r["ion"], "q2": r["q2_range_GeV2"], "cuts": c["cuts"],
-            "deexcitation": bool(r["deexcitation"]), "genie": (r["genie"] or {}).get("hN_compound_nucleus"),
+            "deexcitation": bool(r["deexcitation"]),
+            "hadronization": {k: r["hadronization"][k] for k in ("pythia", "mean_kT2_GeV2")} if r.get("hadronization") else None, "genie": (r["genie"] or {}).get("hN_compound_nucleus"),
             "abconv_preset": r["abconv_preset"], "afterburner": soft.get("container_afterburner"),
             "geant4": soft.get("geant4") if r["deexcitation"] else None, "commit": commit}
     command = re.sub(r"(^| )\S*/(gen\w+) ", r"\1\2 ", " " + r["generator"][0] + " " + (r["generator_command"] or "")).split()
@@ -181,15 +182,20 @@ def readme(process, tag, datasets, commit):
             "- Beams (status 4): the electron, the nucleus, and the struck nucleon's species with the nucleus momentum / A, which "
             "EICrecon takes as the hadron beam. The nucleon's Fermi motion is not in its momentum.",
             f"- Final state (status 1), in this order: {CONTENT[prog]}."
+            + (" The struck nucleon's hadrons follow, as daughters of a string (PDG 92, status 3)." if s["hadronization"] else
+               " **The hadrons of the struck nucleon are not in the event.**" if prog == "genDIS" else "")
             + (" With de-excitation the remnant has status 3 and its products follow." if s["deexcitation"] else ""),
             "- `struck_nucleon_pdg` (event attribute) is the nucleon the electron hit.", "",
             "## Steps", "",
             f"1. Generation in the rest frame of the nucleus with `{prog}`, uniformly in Q2 within its range, "
-            + (f"keeping xB > {cuts['xb_min']}." if cuts["xb_min"] is not None else "without an xB cut."),
+            + (f"keeping xB > {cuts['xb_min']}." if cuts["xb_min"] is not None else
+               "with genDIS's own limits 0.3 < xB < 0.7 and W > 2 GeV." if prog == "genDIS" else "without an xB cut."),
             "2. `tools/gcf2hepmc.py`: boost to the head-on collider frame"
             + ("; events kept with probability min(1, w / w_ref) at weight max(w, w_ref), which evens out the weights "
                "without changing cross sections." if d0["runs"][0]["unweight"] else "."),
-            f"3. De-excitation of the remnant with Geant4 {s['geant4']} (`tools/deexcite`)." if s["deexcitation"] else "3. No de-excitation of the remnant.",
+            "3. " + (f"Hadronization of the struck nucleon with Pythia {s['hadronization']['pythia']} string fragmentation "
+                     f"(`tools/hadronize`, <kT2> = {s['hadronization']['mean_kT2_GeV2']} GeV2). " if s["hadronization"] else "")
+            + (f"De-excitation of the remnant with Geant4 {s['geant4']} (`tools/deexcite`)." if s["deexcitation"] else "No de-excitation of the remnant."),
             f"4. Beam effects (crossing angle, divergence, bunch lengths, crabbing) with the "
             f"[afterburner](https://github.com/eic/afterburner) {s['afterburner']}: "
             + ", ".join(f"`{p}` for {b}" for b, p in dict.fromkeys((d["beams"], d["runs"][0]["same"]["abconv_preset"]) for d in datasets))
