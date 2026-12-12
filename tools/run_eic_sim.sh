@@ -95,8 +95,10 @@
 #
 # The run directory gets gen.root, gen.hepmc3 (+ .json), ab.hepmc, geometry.xml, chunk_*.hepmc,
 # sim_*.edm4hep.root, reco_*.edm4eic.root, per-job logs and exit codes, and run.json with the
-# software versions, geometry, seeds and counts. abconv runs once over the whole sample (its
-# random sequence is fixed, so per-chunk runs would repeat the same beam smearing).
+# software versions, geometry, seeds and counts. abconv runs once over the whole sample: per-chunk runs
+# would repeat the same beam smearing. It gets --seed S where it has that option (afterburner after
+# 0.2.1); older versions have a fixed random sequence, so there Q2 slices share their beam smearing
+# event by event. run.json records which (abconv_seed).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -350,7 +352,9 @@ if [[ $STAGE == all || $STAGE == sim ]]; then
     log "$(grep '^deexcite:' deexcite.log)"
     AB_IN=gen_deex.hepmc3
   fi
-  abconv -p "$AB_PRESET" -f hepmc3 --plot-off -o ab "$AB_IN" > abconv.log 2>&1 || { log "abconv failed"; exit 4; }
+  AB_SEED=()  # versions without --seed have a fixed random sequence; later ones draw a seed unless given one
+  if abconv --help 2>&1 | grep -q -- '--seed'; then AB_SEED=(--seed "$SEED"); echo "$SEED" > abconv_seed.txt; else echo fixed > abconv_seed.txt; fi
+  abconv -p "$AB_PRESET" -f hepmc3 --plot-off "${AB_SEED[@]}" -o ab "$AB_IN" > abconv.log 2>&1 || { log "abconv failed"; exit 4; }
   log "abconv $AB_PRESET: $(grep -c '^E ' ab.hepmc) events"
   if [[ $BEAM_NUCLEON == 1 ]]; then  # the per-nucleon beam proton EICrecon needs (#158); abconv takes two beams only
     python3 "$GCF/tools/add_beam_nucleon.py" ab.hepmc ab_nucleon.hepmc > add_beam_nucleon.log 2>&1 \
@@ -403,7 +407,12 @@ mm=$(ls work_*/calibrations/materials-map.cbor 2>/dev/null | head -1)
   for p in dd4hep npsim geant4 acts podio edm4hep edm4eic; do
     echo "container_$p=$(grep -oE " $p@[^~+ ]+" /etc/jug_info 2>/dev/null | head -1 | cut -d@ -f2)"
   done
+  # the afterburner's own version string lags its releases (0.2.1 prints 0.1.3), so take the package's too
+  echo "container_afterburner=$(grep -oE " afterburner@[^~+ ]+" /etc/jug_info 2>/dev/null | head -1 | cut -d@ -f2)"
   echo "abconv=$(abconv -v 2>&1 | tail -1)"
+  # what runs, not what the image ships (several epic releases): an install's own version, with the commit for nightlies
+  echo "epic_version=${DETECTOR_VERSION:-}"
+  echo "eicrecon_version=$(eicrecon --version 2>/dev/null | sed -n 's/^EICrecon version: *//p' | head -1)"
   echo "geant4=$(geant4-config --version 2>/dev/null)"
   echo "root=$(root-config --version 2>/dev/null)"
   echo "detector_path=$DETECTOR_PATH"
@@ -457,10 +466,14 @@ run = {
     "deexcitation": json.loads((o / "gen_deex.hepmc3.json").read_text()) if (o / "gen_deex.hepmc3.json").exists() else None,
     "genie": ({"hN_compound_nucleus": (o / "genie_override.txt").read_text().split("=", 1)[1].strip(),
                "override": str(o / "genie_xml" / "HNIntranuke2018.xml")} if (o / "genie_override.txt").exists() else None),
-    "epic": {"install": epic, "config": config, "field_swap": field or None, "git": git(epic)},
-    "eicrecon": {"install": eicrecon or None, "git": git(eicrecon) if eicrecon else None,
+    "epic": {"install": epic, "version": info.get("epic_version") or None, "config": config, "field_swap": field or None,
+             "git": git(epic)},
+    "eicrecon": {"install": eicrecon or None, "version": info.get("eicrecon_version") or None,
+                 "git": git(eicrecon) if eicrecon else None,
                  "flags": (o / "reco_flags.txt").read_text().split() if (o / "reco_flags.txt").exists() else None},
     "abconv_preset": preset,
+    "abconv_seed": ((lambda s: int(s) if s.isdigit() else s)((o / "abconv_seed.txt").read_text().strip())
+                    if (o / "abconv_seed.txt").exists() else None),
     "beam_nucleon": ((o / "add_beam_nucleon.log").exists() and "status-4 active-nucleon proton added after abconv (#158); "
                      "Roman Pot / OMD matrix reconstruction not valid for ion beams") or None,
     "container_image": image,

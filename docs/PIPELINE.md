@@ -236,8 +236,10 @@ the chain enters the container for the rest.
   with the other magnets at 5x41 and 10x110, and `--unweight N`, which simulates N events
   of nearly equal weight instead of thousands that hardly count. Both are described in
   `--help`.
-- **Software** is recorded per slice in `run.json` and shown under "Software".
-  Empty paths resolve to `$EPIC_INSTALL`, `$EICRECON_INSTALL`, `$EIC_SHELL` and `$FIELDMAPS`, else to the container's nightly
+- **Software** is recorded per slice in `run.json` and shown under "Software": the
+  version of epic, EICrecon and the afterburner that ran, with the commit for a
+  nightly, and the afterburner's seed. Empty paths resolve to `$EPIC_INSTALL`,
+  `$EICRECON_INSTALL`, `$EIC_SHELL` and `$FIELDMAPS`, else to the container's nightly
   geometry and EICrecon. The nightly has the realistic B0 (eic/epic#1194) and the B0
   triplet seeding that the 2026-10 productions needed local builds for. To reproduce
   the numbers of those productions, still give the installs recorded in their
