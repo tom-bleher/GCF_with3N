@@ -376,8 +376,9 @@ EIC = [
     Opt("genie_compound", "str", None, "off", choices=["off", "on"], label="GENIE compound-nucleus fate", advanced=True,
         help="hN compound-nucleus / pre-equilibrium fate of the FSI samples (off: GENIE R-3_08_00 withdrew it as "
              "experimental). Set in a copy of the override inside the run, recorded in run.json."),
-    Opt("beam_nucleon", "bool", None, True, label="Per-nucleon beam proton", advanced=True,
-        help="Added after the afterburner; EICrecon's InclusiveKinematics* and HadronicFinalState need it. Roman Pot / "
+    Opt("beam_nucleon", "bool", None, True, label="Nucleon beam particle", advanced=True,
+        help="A proton or neutron (the struck one's species) with the nucleus momentum / A, added after the afterburner; "
+             "EICrecon's InclusiveKinematics* and HadronicFinalState need it. Roman Pot / "
              "OMD matrix reconstruction is not valid for ion beams either way."),
     Opt("gen_args", "str", None, None, label="Extra generator flags", advanced=True,
         help="Appended to the generator command line of the sample, e.g. -F 0.22."),
