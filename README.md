@@ -116,6 +116,20 @@ In order of first contribution (from the git history):
 
 `git shortlog -sn` gives per-author commit counts; `.mailmap` merges each author's name and email variants.
 
+## Releases
+
+A release is a tag `GCF<major>.<minor>.<patch>` on `master`, numbered as ePIC numbers its event input: major when earlier events become invalid, minor when they are merely no longer the best available, patch when nothing changes for them. Quote it with any events you share; `git describe --tags` gives it, or the nearest one, for a checkout.
+
+## Licence and citation
+
+The code of the authors above is free software under the GNU General Public License, version 3 or later ([LICENSE](LICENSE)). These parts are by others and keep their own terms:
+
+- `src/programs/genQE_FSI/Generator-R-3_06_02`, a copy of [GENIE](https://github.com/GENIE-MC/Generator), and the configuration files derived from it in `src/programs/genQE_FSI/config`. [GENIE's terms](https://genie-mc.github.io/copyright.html) are the GPLv3 with the MCnet guidelines for use up to the scale of one experiment; other uses need the GENIE collaboration's agreement. The FSI programs (`genQE_FSI`, `genQE_3N_FSI`, `SRC_analysis_2N`) and the pipeline stages (`gcf_generate`, `gcf_fsi`) link it; the other generators don't.
+- `src/libraries/cross_sections/CTEQ`, the CTEQ collaboration's PDF tables and their C++ interface by J. Gao and P. Nadolsky. Only `genDIS` uses them.
+- `GENIE-GCF-Analysis-master_NATALIE`, an analysis we compare with.
+
+To cite the generator, use [CITATION.cff](CITATION.cff), which GitHub shows under "Cite this repository", with the release. FSI results should also cite GENIE.
+
 ## Meta
 
 This repository is maintained by Jackson Pybus (jrpybus@mit.edu).
