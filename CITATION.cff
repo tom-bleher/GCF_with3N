@@ -1,0 +1,53 @@
+cff-version: 1.2.0
+title: GCF_Generator_Suite
+message: If you use this software, please cite the paper it was introduced in, and the release you used.
+type: software
+abstract: >-
+  Monte Carlo event generators for lepton, photon and ion scattering from nucleons in short-range-correlated pairs
+  and triplets, in the Generalized Contact Formalism.
+repository-code: https://github.com/tom-bleher/GCF_with3N
+license: GPL-3.0-or-later
+authors:
+  - given-names: Jackson
+    family-names: Pybus
+  - given-names: Phoebe
+    family-names: Sharp
+  - given-names: Alex
+    family-names: Kiral
+  - given-names: Axel
+    family-names: Schmidt
+  - given-names: Andrew
+    family-names: Denniston
+  - alias: Idey
+    website: https://github.com/ilayws
+  - given-names: Tom
+    family-names: Bleher
+preferred-citation:
+  type: article
+  title: Generalized contact formalism analysis of the 4He(e,e'pN) reaction
+  authors:
+    - given-names: J. R.
+      family-names: Pybus
+    - given-names: I.
+      family-names: Korover
+    - given-names: R.
+      family-names: Weiss
+    - given-names: A.
+      family-names: Schmidt
+    - given-names: N.
+      family-names: Barnea
+    - given-names: D. W.
+      family-names: Higinbotham
+    - given-names: E.
+      family-names: Piasetzky
+    - given-names: M.
+      family-names: Strikman
+    - given-names: L. B.
+      family-names: Weinstein
+    - given-names: O.
+      family-names: Hen
+  journal: Physics Letters B
+  volume: 805
+  start: 135429
+  year: 2020
+  doi: 10.1016/j.physletb.2020.135429
