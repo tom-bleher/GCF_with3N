@@ -269,9 +269,13 @@ PROGRAM = [
 # The light-ion settings of run_eic_sim.sh: geometry config and the beamline field swapped into it.
 # Defaults of that script, repeated here only to check the install before a run starts.
 EIC_BEAMS = {"5x41": ("epic_craterlake_5x41", "fields/beamline_5x41_He4.xml"),
-             "10x110": ("epic_craterlake_10x110_H2", None)}
-# run_eic_sim.sh's targets: Z/A = 1/2, the rigidity of those lattices.
-EIC_IONS = {"C12": "12C", "d": "2H", "He4": "4He"}
+             "10x110": ("epic_craterlake_10x110_H2", None),
+             "9x130": ("epic_craterlake_9x130_H2", None),
+             "9x166": ("epic_craterlake_9x166_He3", None)}
+EIC_IONS = {"C12": "12C", "d": "2H", "He4": "4He", "He3": "3He"}
+# The targets of each lattice: those with its Z/A, i.e. its rigidity.
+_HALF = ("C12", "d", "He4")
+EIC_BEAM_IONS = {"5x41": _HALF, "10x110": _HALF, "9x130": _HALF, "9x166": ("He3",)}
 # seed * 100000 + chunk seeds npsim; this keeps it within 32 bits
 EIC_MAX_SEED = 21000
 
@@ -292,7 +296,7 @@ _SRC_D = [[3, 5, 811000], [5, 12, 338000], [12, 25, 205000]]
 _DE_EXCITE_RESIDUAL = ("none", "geant4")   # genQE_FSI: BeAGLE's GCF interface needs the 2N event layout
 EIC_SAMPLES = {
     "src": EicSample("SRC pairs, no FSI (genQE)", "genQE", pass_fraction=0.125,
-                     ions=("C12", "d", "He4"),
+                     ions=("C12", "d", "He4", "He3"),
                      production={"C12": [[3, 5, 960000], [5, 12, 377000], [12, 25, 226000]], "d": _SRC_D}),
     "fsi": EicSample("SRC pairs + GENIE hN FSI (genQE_FSI)", "genQE_FSI", deexcite=_DE_EXCITE_RESIDUAL,
                      pass_fraction=0.125, production={"C12": [[3, 5, 496000], [5, 12, 192000], [12, 25, 115000]]}),
@@ -319,9 +323,10 @@ def eic_test_slices(sample, ion):
     return [[a, b, max(100, n // 100)] for a, b, n in eic_production(sample, ion)]
 
 
-# Rough cost per event through npsim + eicrecon, from the 2026-10 productions on 12C at 5x41 and 10x110.
+# Rough cost per event through npsim + eicrecon: the 2026-10 productions on 12C at 5x41 and 10x110, 400-event runs of
+# d at 9x130 and 3He at 9x166.
 EIC_MB_PER_EVENT = 1.05
-EIC_CORE_S_PER_EVENT = {"5x41": 3.0, "10x110": 4.5}
+EIC_CORE_S_PER_EVENT = {"5x41": 3.0, "10x110": 4.5, "9x130": 4.5, "9x166": 5.5}
 EIC_GB_PER_SIM_JOB = {True: 2.5, False: 2.9}     # single-threaded npsim job: True; multithreaded: False
 EIC_GB_PER_RECO_JOB = 3.1
 
@@ -331,9 +336,10 @@ EIC = [
         help="What goes through the detector. SRC samples keep the Q^2 > 3, x_B > 1.2 cuts of PRC 105, 034001; "
              "mean field and DIS convert every event."),
     Opt("beams", "list", None, ["5x41"], choices=list(EIC_BEAMS), label="Beam settings",
-        help="Electron GeV x ion GeV/c per nucleon. Each setting runs after the other; the figures overlay them."),
+        help="Electron GeV x ion GeV/c per nucleon. Each setting runs after the other; the figures overlay them. "
+             "9x130 (2H) and 9x166 (3He only) are the light-ion settings of ePIC's early-science programme."),
     Opt("ion", "str", None, "C12", choices=list(EIC_IONS), label="Target", choice_labels=EIC_IONS,
-        help="Z/A = 1/2 only: the rigidity of the light-ion lattices in epic."),
+        help="Must have the Z/A of the beam settings' lattices: 3He (2/3) at 9x166, the others (1/2) elsewhere."),
     Opt("slices", "slices", None, eic_test_slices("src", "C12"), label="Q^2 slices",
         help="Each slice is its own run with its own seed and attempts, normalized by its own attempts, so disjoint "
              "slices add. Attempts are genQE attempts (for the 3N samples, accepted generator events)."),
@@ -372,7 +378,7 @@ EIC = [
              "experimental). Set in a copy of the override inside the run, recorded in run.json."),
     Opt("beam_nucleon", "bool", None, True, label="Per-nucleon beam proton", advanced=True,
         help="Added after the afterburner; EICrecon's InclusiveKinematics* and HadronicFinalState need it. Roman Pot / "
-             "OMD matrix reconstruction is not valid for Z/A = 1/2 beams either way."),
+             "OMD matrix reconstruction is not valid for ion beams either way."),
     Opt("gen_args", "str", None, None, label="Extra generator flags", advanced=True,
         help="Appended to the generator command line of the sample, e.g. -F 0.22."),
     Opt("lumi_fb", "float", None, 10.0, label="Luminosity per nucleus", unit="fb^-1", advanced=True,

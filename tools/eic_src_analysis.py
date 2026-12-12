@@ -46,6 +46,8 @@ import awkward as ak
 import numpy as np
 import uproot
 
+from gcf2hepmc import IONS  # (Z, A, nuclear mass) per target; this script's directory is on sys.path
+
 TRACKERS = {"B0TrackerHits": 3, "ForwardOffMTrackerHits": 2, "ForwardRomanPotHits": 2}
 ZDC_HITS = ["HcalFarForwardZDCHits", "EcalFarForwardZDCHits"]
 ZDC_CLUSTERS = ["HcalFarForwardZDCClusterAssociations", "EcalFarForwardZDCClusterAssociations"]
@@ -185,8 +187,11 @@ def extract_file(sim_path):
         br += [f"{c}/{c}.position.z", f"_{c}_particle/_{c}_particle.index"]
     for c in ZDC_HITS:
         br += [f"{c}Contributions/{c}Contributions.energy", f"_{c}Contributions_particle/_{c}Contributions_particle.index"]
-    evap = (sim_path.parent / "gen_deex.hepmc3.json").exists()
-    if evap:  # Geant4 de-excitation products of the A-2 remnant (run_eic_sim.sh --deexcite)
+    # Geant4 de-excitation products of the A-2 remnant (run_eic_sim.sh --deexcite); 3He has no remnant to de-excite, only
+    # a spectator nucleon, which must not count as one
+    deex = sim_path.parent / "gen_deex.hepmc3.json"
+    evap = deex.exists() and json.loads(deex.read_text()).get("remnants", 1) > 0
+    if evap:
         br += [f"MCParticles/MCParticles.momentum.{c}" for c in "xyz"]
     s = uproot.open(sim_path)["events"].arrays(br, library="ak")
     roles = final_nucleons(sim_path.parent / "gen.root",
@@ -449,7 +454,7 @@ def extract(run, jobs):
         out["lead_type"] = g["lead_type"][num]  # the struck nucleon (no final-state leading nucleon)
     if run_kind == "2N":
         out["cc1_2021_ratio"] = cc1_2021_ratio(e_irf, pe, g["pLead"][num], g["lead_type"][num] == 2212)
-    z, a, m = {"C12": (6, 12, 11.174863), "d": (1, 2, 1.875613), "He4": (2, 4, 3.727379)}[beams["ion"]]
+    z, a, m = IONS[beams["ion"]]
     for role, (pb, tb) in gen_roles.items():
         p = g[pb][num]
         out[f"{role}_type"] = g[tb][num]
@@ -590,10 +595,12 @@ def load(dirs):
 #        (Boeglin et al., PRL 107, 262501, doi:10.1103/PhysRevLett.107.262501).
 #   He4: 0.72 = 4^-0.24, Garrow et al.'s world-data fit T = c A^alpha (c consistent with 1, alpha = -0.24
 #        for Q2 >= 1.8 GeV^2, fitted to d, C and Fe); there is no 4He(e,e'p) measurement at these Q2.
+#   He3: 0.77 = 3^-0.24, the same fit; not measured either.
 TRANSPARENCY = {"C12": (0.5, "PRC 105, 034001 convention"),
                 "d": (0.90, "D(e,e'p), Garrow et al., PRC 66, 044613"),
-                "He4": (0.72, "A^-0.24 fit of Garrow et al., PRC 66, 044613; not measured")}
-ION_A = {"C12": 12, "d": 2, "He4": 4}
+                "He4": (0.72, "A^-0.24 fit of Garrow et al., PRC 66, 044613; not measured"),
+                "He3": (0.77, "A^-0.24 fit of Garrow et al., PRC 66, 044613; not measured")}
+ION_A = {ion: IONS[ion][1] for ion in TRANSPARENCY}
 
 
 def cascade_ran(generator, a):
@@ -642,6 +649,31 @@ def run_transparency(run):
 # ----------------------------------------------------------------------------- plots
 
 BLUE, ORANGE, AQUA, INK, MUTED = "#2a78d6", "#eb6834", "#1baf7a", "#0b0b0b", "#52514e"
+
+
+def setting_style(low_energy, used):
+    """(colour, marker) of one beam setting: the paper's red circles for a low-energy one and blue squares for a
+    high-energy one, then others, so that two settings of similar energy (9x130, 9x166) differ. used: a set, updated."""
+    for c, mk in (("#f0281e", "o") if low_energy else ("#1029ff", "s"), (ORANGE, "D"), (AQUA, "^"), ("#9a5a1c", "v")):
+        if c not in used:
+            used.add(c)
+            return c, mk
+    return MUTED, "x"
+
+
+def label_settings(ax, x, curves, names, styles):
+    """Name the settings' spectra: the paper's labels beside the points for its pair of settings (the higher curve
+    above itself, the lower below), a legend for any others or where a labelled bin is empty."""
+    order = sorted(curves, key=lambda l: -float(np.sum(curves[l])))
+    at = dict(zip(order, (12, 3)))
+    if len(order) <= 2 and len({styles[l][0] for l in order} - {"#f0281e", "#1029ff"}) == 0 and all(curves[l][at[l]] > 0 for l in order):
+        for i, lab in enumerate(order):
+            ax.text(x[at[lab]], curves[lab][at[lab]] * (9 if i == 0 else 0.2), names[lab], color=styles[lab][0], fontsize=15,
+                    ha="center", va="center")
+        return
+    for lab in order:
+        ax.plot([], [], ls="none", marker=styles[lab][1], color=styles[lab][0], label=names[lab])
+    ax.legend(loc="upper right", bbox_to_anchor=(1, 0.86), frameon=False, fontsize=12, handletextpad=0.2)  # free: the spectrum falls
 
 
 def style(ax):
@@ -715,6 +747,8 @@ def plots(settings, outdir, lumi_nb_inv, transparency=None, cc1="fixed"):
     # and figEvap below shows them in more detail.
     green, red, orange, magenta, brown, blue_ev = "#45c045", "#f0281e", "#ff9800", "#ee5fbf", "#9a5a1c", "#1f3fe0"
     low_energy = {lab: metas[0]["beams"]["ion_momentum_per_nucleon_GeV"] < 75 for lab, (_, metas) in data.items()}
+    used = set()
+    styles = {lab: setting_style(low, used) for lab, low in low_energy.items()}
     for lab, (_, metas) in data.items():
         a = metas[0]["beams"]["ion_pdg"] // 10 % 1000
         summary[lab] = {"transparency": trans[lab][0], "transparency_reason": trans[lab][1],
@@ -765,7 +799,7 @@ def plots(settings, outdir, lumi_nb_inv, transparency=None, cc1="fixed"):
                                  "mf_e_and_nucleon_momentum_measured":
                                      float(w[ok & momentum_measured(d, "lead")].sum() / w[kin].sum()),
                                  "mf_q2_reach_100_per_GeV2": float(bins[1:][h >= 100].max()) if (h >= 100).any() else None})
-            c, mk = (red, "o") if low_energy[lab] else ("#1029ff", "s")
+            c, mk = styles[lab]
             g = h > 0
             e7 = np.sqrt(np.histogram(d["q2"][ok], bins, weights=w[ok] ** 2)[0])  # statistical error, sum w^2
             ax.errorbar(cen7[g], h[g], yerr=e7[g], ls="none", marker=mk, ms=5, color=c, elinewidth=1, capsize=0)
@@ -779,14 +813,10 @@ def plots(settings, outdir, lumi_nb_inv, transparency=None, cc1="fixed"):
                     ee = np.sqrt(np.histogram(d["q2"][oke], bins, weights=w[oke] ** 2)[0])
                     ax.errorbar(cen7[he > 0], he[he > 0], yerr=ee[he > 0], ls="none", marker=mk, ms=5, mfc="none", color=c,
                                 elinewidth=1, capsize=0)
-            curves7[lab] = (h, c)
+            curves7[lab] = h
         ax.set_yscale("log")
         ax.set_xlim(1, 25)
-        order = sorted(curves7, key=lambda l: -float(np.sum(curves7[l][0])))
-        for i, lab in enumerate(order):
-            h, c = curves7[lab]
-            k = 12 if i == 0 else 3
-            ax.text(cen7[k], max(h[k], 1e-3) * (9 if i == 0 else 0.2), lab + t_tag(lab), color=c, fontsize=15, ha="center", va="center")
+        label_settings(ax, cen7, curves7, {lab: lab + t_tag(lab) for lab in curves7}, styles)
         if any("e_reco" in d for d, _ in data.values()):
             ax.text(0.97, 0.95, "filled: electron truth-matched\nopen: electron identified" + e_id_note(data), transform=ax.transAxes,
                     fontsize=9, ha="right", va="top", color="#444444")
@@ -1014,12 +1044,12 @@ def plots(settings, outdir, lumi_nb_inv, transparency=None, cc1="fixed"):
         m = (d["rec_p_irf"] > P_IRF_MIN) & detected(d, "rec", "hit")
         h, _ = np.histogram(d["q2"][m], bins, weights=d["w_nb"][m] * scale[lab])
         summary[lab]["q2_reach_100_per_GeV2"] = float(bins[1:][h >= 100].max()) if (h >= 100).any() else None
-        c, mk = (red, "o") if low_energy[lab] else ("#1029ff", "s")
+        c, mk = styles[lab]
         g = h > 0
         e5 = np.sqrt(np.histogram(d["q2"][m], bins, weights=(d["w_nb"][m] * scale[lab]) ** 2)[0])  # statistical, sum w^2
         ax.errorbar(cen5[g], h[g], yerr=e5[g], ls="none", marker=mk, ms=5, color=c, elinewidth=1, capsize=0)
         summary[lab]["fig5_stat_error_per_bin"] = e5.tolist()
-        curves5[lab] = (h, c)
+        curves5[lab] = h
         for col, suffix in e_id_columns(d):  # open markers: also the electron identified (e_id, else EICrecon's)
             me = m & d[col]
             he = np.histogram(d["q2"][me], bins, weights=d["w_nb"][me] * scale[lab])[0]
@@ -1031,15 +1061,10 @@ def plots(settings, outdir, lumi_nb_inv, transparency=None, cc1="fixed"):
                             elinewidth=1, capsize=0)
     ax.set_yscale("log")
     ax.set_xlim(1, 25)
-    lo = min(float(np.min(h[h > 0])) for h, _ in curves5.values())
-    hi = max(float(np.max(h)) for h, _ in curves5.values())
+    lo = min(float(np.min(h[h > 0])) for h in curves5.values())
+    hi = max(float(np.max(h)) for h in curves5.values())
     ax.set_ylim(lo / 2, hi * 2)
-    # direct labels: the higher curve labeled above itself, the lower below
-    order = sorted(curves5, key=lambda l: -float(np.sum(curves5[l][0])))
-    for i, lab in enumerate(order):
-        h, c = curves5[lab]
-        k = 12 if i == 0 else 3
-        ax.text(cen5[k], h[k] * (9 if i == 0 else 0.2), lab + t_tag(lab), color=c, fontsize=15, ha="center", va="center")
+    label_settings(ax, cen5, curves5, {lab: lab + t_tag(lab) for lab in curves5}, styles)
     if any("e_reco" in d for d, _ in data.values()):
         ax.text(0.97, 0.95, "filled: no electron requirement (as PRC 105)\nopen: electron identified" + e_id_note(data), transform=ax.transAxes,
                 fontsize=9, ha="right", va="top", color="#444444")
@@ -1391,7 +1416,7 @@ def band(settings, outdir, lumi_nb_inv, transparency, n_rep, seed):
     summary = {"contacts_per_A_over_2": {n: {"value": v[0], "sigma": v[1]} for n, v in CONTACTS_SS_K["C12"].items()},
                "replicas": n_rep, "seed": seed, "method": "independent Gaussian contacts (gcfSRC::randomize_Contacts), "
                "exact per-event reweighting S'(k_rel)/S(k_rel); 16th/50th/84th percentiles over replicas"}
-    red, blue = "#f0281e", "#1029ff"
+    used = set()
     bins = np.arange(3, 25.5, 1.0)
     cen = 0.5 * (bins[1:] + bins[:-1])
     lbins = np.linspace(0.0, 1.3, 40)
@@ -1431,7 +1456,7 @@ def band(settings, outdir, lumi_nb_inv, transparency, n_rep, seed):
         reach = np.array([bins[1:][h >= 100].max() if (h >= 100).any() else np.nan for h in H])
         out["q2_reach_100_per_GeV2"] = np.nanpercentile(reach, [16, 50, 84])
         lo, hi = np.percentile(H, [16, 84], axis=0)
-        c, mk = (red, "o") if metas[0]["beams"]["ion_momentum_per_nucleon_GeV"] < 75 else (blue, "s")
+        c, mk = setting_style(metas[0]["beams"]["ion_momentum_per_nucleon_GeV"] < 75, used)
         g = h_nom > 0
         ax5.fill_between(cen[g], lo[g], hi[g], step=None, color=c, alpha=0.2, lw=0)
         ax5.plot(cen[g], h_nom[g], ls="none", marker=mk, ms=5, color=c, label=lab)
@@ -1601,7 +1626,7 @@ def main():
     p.add_argument("-o", "--outdir", required=True)
     p.add_argument("--lumi-fb", type=float, default=10.0, help="integrated luminosity per nucleus [fb^-1] (default 10)")
     p.add_argument("--transparency", type=float, help="flat nucleon transparency factor for every setting (default: per "
-                   "run from run.json, 1 where the GENIE cascade ran, else by target: C12 0.5, d 0.90, He4 0.72; see "
+                   "run from run.json, 1 where the GENIE cascade ran, else by target: C12 0.5, d 0.90, He4 0.72, He3 0.77; see "
                    "TRANSPARENCY)")
     p.add_argument("--cc1", choices=("fixed", "2021"), default="fixed",
                    help="cross section: fixed (current cc1, default) or 2021 (cc1 before the #33 fix, as PRC 105, "

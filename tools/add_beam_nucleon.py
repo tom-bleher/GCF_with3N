@@ -10,8 +10,10 @@ nucleus beam with the nucleus momentum / A, as a second incoming particle of the
 which accepts exactly two beam particles. Run inside eic-shell (HepMC3 through ROOT).
 
 Caveat: the Roman Pot / OMD matrix reconstruction then finds a beam momentum (41 GeV/c at 5x41) and applies the
-proton-beam matrix for it, which does not describe the Z/A = 1/2 beamline: ForwardRomanPot*RecParticles and
-ForwardOffMRecParticles are not valid for these runs. The GCF analysis uses their hits only.
+proton-beam matrix for it, which does not describe the ion beamline: ForwardRomanPot*RecParticles and
+ForwardOffMRecParticles are not valid for these runs. At a momentum it has no matrix for (110 and 166 GeV/c) the
+Roman Pot polynomial reconstruction logs "No valid beam energy found" for every event and writes nothing; eicrecon
+carries on. The GCF analysis uses the hits only.
 """
 import sys
 

@@ -549,10 +549,13 @@ class App:
                 info["jobs"] = rec.get("jobs")
                 if provenance is None and rec.get("container"):
                     git = lambda part: (rec.get(part) or {}).get("git") or {}
+                    # a container install has no git checkout: its version string carries the release or nightly commit
+                    version = lambda part: git(part).get("commit") or (rec.get(part) or {}).get("version")
                     provenance = {"gcf": " ".join(rec.get("gcf") or []), "generator": " ".join(rec.get("generator") or []),
                                   "epic": rec.get("epic", {}).get("install"), "epic_config": rec.get("epic", {}).get("config"),
-                                  "epic_commit": git("epic").get("commit"), "eicrecon": rec.get("eicrecon", {}).get("install"),
-                                  "eicrecon_commit": git("eicrecon").get("commit"), "abconv_preset": rec.get("abconv_preset"),
+                                  "epic_commit": version("epic"), "eicrecon": rec.get("eicrecon", {}).get("install"),
+                                  "eicrecon_commit": version("eicrecon"), "abconv_preset": rec.get("abconv_preset"),
+                                  "abconv_seed": rec.get("abconv_seed"), "afterburner": rec["container"].get("container_afterburner"),
                                   "container_image": rec["container"].get("container_image"),
                                   "container_from": rec["container"].get("container_from"),
                                   "container_build_date": rec["container"].get("container_build_date"),

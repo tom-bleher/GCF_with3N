@@ -216,20 +216,34 @@ the chain enters the container for the rest.
 - **Samples** are the productions': SRC pairs (`genQE`), SRC pairs with GENIE
   FSI, the mean field, 3N SRC with and without FSI, tagged DIS. Each sets its
   generator, cuts and allowed remnant de-excitation.
-- **Beam settings and targets** are what `run_eic_sim.sh` supports: 5x41 and
-  10x110, on C12, d and He4 (Z/A = 1/2).
+- **Beam settings and targets** are what `run_eic_sim.sh` supports. The target must
+  have the Z/A of the lattice, which fixes the rigidity:
+
+  | Beams | Targets | epic config | Afterburner preset | B0 dipole |
+  |---|---|---|---|---|
+  | 5x41 | C12, d, He4 | `epic_craterlake_5x41` with the He4 field | `ip6_hidiv_41x5` (stand-in) | 0.35 T |
+  | 10x110 | C12, d, He4 | `epic_craterlake_10x110_H2` | `ip6_eAu_110x10` (stand-in) | 0.95 T |
+  | 9x130 | C12, d, He4 | `epic_craterlake_9x130_H2` | `ip6_eD_130x9` | 1.18 T |
+  | 9x166 | He3 | `epic_craterlake_9x166_He3` | `ip6_eHe3_166x9` | 1.18 T |
+
+  9x130 e+d and 9x166 e+3He are the light-ion settings of ePIC's early-science
+  programme ([arXiv:2608.05377](https://arxiv.org/abs/2608.05377), Table 2: 9 GeV
+  electrons, 1.5 fb^-1 per nucleon each). 12C and 4He aren't in that programme.
 - **Q^2 slices** run one after the other, each with its own seed (`seed + i`)
   and attempts; each normalizes by its own attempts, so disjoint slices add.
 - **B0 tracker studies** need two options that only `run_eic_sim.sh` has, not the
   config: `--b0-full-field`, because the light-ion lattices scale the B0 dipole down
-  with the other magnets, and `--unweight N`, which simulates N events of nearly equal
-  weight instead of thousands that hardly count. Both are described in `--help`.
-- **Software** is recorded per slice in `run.json` and shown under "Software".
-  Empty paths resolve to `$EPIC_INSTALL`, `$EICRECON_INSTALL`, `$EIC_SHELL` and
-  `$FIELDMAPS`, else to the container's nightly geometry and EICrecon. That
-  default runs anywhere, but the 2026-10 productions used a pinned epic with the
-  realistic B0 (eic/epic#1194) and an EICrecon build with B0 triplet seeding:
-  give their installs to reproduce those numbers.
+  with the other magnets at 5x41 and 10x110, and `--unweight N`, which simulates N events
+  of nearly equal weight instead of thousands that hardly count. Both are described in
+  `--help`.
+- **Software** is recorded per slice in `run.json` and shown under "Software": the
+  version of epic, EICrecon and the afterburner that ran, with the commit for a
+  nightly, and the afterburner's seed. Empty paths resolve to `$EPIC_INSTALL`,
+  `$EICRECON_INSTALL`, `$EIC_SHELL` and `$FIELDMAPS`, else to the container's nightly
+  geometry and EICrecon. The nightly has the realistic B0 (eic/epic#1194) and the B0
+  triplet seeding that the 2026-10 productions needed local builds for. To reproduce
+  the numbers of those productions, still give the installs recorded in their
+  `run.json`: geometry and reconstruction have moved on since.
 - **The container is a moving nightly.** A local EICrecon or epic build works only
   with the image it was built against; the check before a run tests that its
   libraries load, because otherwise eicrecon fails only after the simulation has
@@ -242,7 +256,7 @@ Each slice is a directory `<run>/<beams>_q2_<min>_<max>` as `run_eic_sim.sh`
 leaves it. Figures, their PNGs and `summary.json` go to `<run>/plots`. The check
 before a run looks at the installs from inside the container, and at disk and
 memory against the rough cost per event of the productions (about 1 MB per event
-and 3-4.5 core-seconds per event at 5x41-10x110).
+and 3-5.5 core-seconds per event, least at 5x41).
 
 A chunk that fails stops the run with a message naming its log; "Resume" (or
 `--resume`) keeps finished slices and chunks and runs only what did not succeed.

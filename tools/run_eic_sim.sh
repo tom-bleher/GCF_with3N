@@ -7,8 +7,11 @@
 #   tools/run_eic_sim.sh --beams 5x41 --ion C12 --attempts 1500000 --out DIR [options]
 #
 # Options:
-#   --beams 5x41|10x110   electron GeV x ion GeV/c per nucleon (required)
-#   --ion C12|d|He4       target; must have Z/A = 1/2, the rigidity of the light-ion lattices (required)
+#   --beams 5x41|10x110|9x130|9x166
+#                         electron GeV x ion GeV/c per nucleon (required). 9x130 (e+d) and 9x166 (e+3He) are the
+#                         light-ion settings of ePIC's early-science programme (arXiv:2608.05377, Table 2)
+#   --ion C12|d|He4|He3   target (required). Its Z/A must be that of the lattice: 1/2 (C12, d, He4) at 5x41, 10x110
+#                         and 9x130, 2/3 (He3) at 9x166
 #   --attempts N          genQE attempts; about 13% pass the paper cuts (required)
 #   --out DIR             run directory, created; must not exist unless --stage is given (required)
 #   --q2 MIN:MAX          Q2 sampling range in GeV^2 (default 3:25). Production can be split into
@@ -21,7 +24,8 @@
 #   --b0-full-field       keep the B0 dipole at its design 1.18 T, for B0 tracker studies. The light-ion lattices
 #                         scale every magnet down (0.35 T at 5x41, 0.95 T at 10x110) for lack of real ion lattices,
 #                         but the B0 is meant to stay fixed at all energies (EIC CDR; eic/epic#508). Uses the 41 and
-#                         100 GeV proton lattices, whose other magnets are wrong for ions: no RP, OMD or ZDC results
+#                         100 GeV proton lattices, whose other magnets are wrong for ions: no RP, OMD or ZDC results.
+#                         Not needed at 9x130 and 9x166, whose lattices have the B0 at 1.18 T already
 #   --chunk-size N        events per npsim/eicrecon job (default 500)
 #   --jobs N              parallel npsim jobs (default 64; up to ~2.5 GB each single-threaded)
 #   --sim-threads N       Geant4 threads per npsim job (default 1). Many jobs of a few threads use the
@@ -54,7 +58,7 @@
 #                         (which the CLAS paper production uses) is untouched; recorded in run.json
 #   --no-beam-nucleon     do not add the per-nucleon beam proton after abconv (tools/add_beam_nucleon.py, #158).
 #                         With it EICrecon's beam-dependent outputs (InclusiveKinematics*, HadronicFinalState) are
-#                         filled; the Roman Pot / OMD matrix reconstruction is not valid for Z/A = 1/2 beams either way
+#                         filled; the Roman Pot / OMD matrix reconstruction is not valid for ion beams either way
 #   --no-cuts             convert all events instead of Q2 > 3, xB > 1.2
 #   --compress N          ROOT compression of sim/reco output (default 505 = ZSTD level 5, about a
 #                         third smaller than npsim/EICrecon's ZLIB 1; 0 keeps their output as is)
@@ -71,12 +75,13 @@
 #                     BeAGLE checkout, FLUKA 4 installation and LHAPDF 5 PDF sets for --deexcite beagle
 #                     (defaults ~/src/BeAGLE, ~/src/beagle-deps/fluka, ~/src/beagle-deps/lhapdf5/share/lhapdf/PDFsets)
 #   FIELDMAPS         directory linked as ./fieldmaps in every job (default ~/eic/fieldmaps)
-#   EPIC_CONFIG       detector config (default epic_craterlake_5x41 for 5x41, epic_craterlake_10x110_H2 for 10x110)
+#   EPIC_CONFIG       detector config (default epic_craterlake_5x41, _10x110_H2, _9x130_H2 or _9x166_He3)
 #   FIELD             beamline field file swapped into the config (default fields/beamline_5x41_He4.xml for
-#                     5x41; none for 10x110, whose H2 config already has the Z/A = 1/2 field).
+#                     5x41; none for the others, whose configs already have the field of their Z/A).
 #                     --b0-full-field sets it
-#   AB_PRESET         abconv preset (default ip6_hidiv_41x5 / ip6_eAu_110x10). abconv has no light-ion
-#                     preset, so C12, d and He4 borrow one, an approximation: 25 mrad crossing angle
+#   AB_PRESET         abconv preset (default ip6_hidiv_41x5 / ip6_eAu_110x10 / ip6_eD_130x9 / ip6_eHe3_166x9).
+#                     The 9 GeV presets are the afterburner's own for these beams. It has no light-ion preset at
+#                     5x41 and 10x110, so C12, d and He4 borrow one there, an approximation: 25 mrad crossing angle
 #                     plus 0.1 mrad vertical, that preset's ion divergence and bunch length, no
 #                     momentum spread. At 5x41 the stand-in is the 41 GeV proton beam (7.5 cm bunch,
 #                     vertex z spread about 38 mm rms): ip6_eAu_41x5's 11.6 cm is the Au (and Pb)
@@ -90,8 +95,10 @@
 #
 # The run directory gets gen.root, gen.hepmc3 (+ .json), ab.hepmc, geometry.xml, chunk_*.hepmc,
 # sim_*.edm4hep.root, reco_*.edm4eic.root, per-job logs and exit codes, and run.json with the
-# software versions, geometry, seeds and counts. abconv runs once over the whole sample (its
-# random sequence is fixed, so per-chunk runs would repeat the same beam smearing).
+# software versions, geometry, seeds and counts. abconv runs once over the whole sample: per-chunk runs
+# would repeat the same beam smearing. It gets --seed S where it has that option (afterburner after
+# 0.2.1); older versions have a fixed random sequence, so there Q2 slices share their beam smearing
+# event by event. run.json records which (abconv_seed).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -133,15 +140,20 @@ die() { echo "run_eic_sim: $*" >&2; exit 2; }
 [[ -n $BEAMS && -n $ION && -n $OUT ]] || die "--beams, --ion and --out are required (see --help)"
 [[ $STAGE == all || $STAGE == gen ]] && [[ -z $ATTEMPTS ]] && die "--attempts is required"
 [[ $Q2 =~ ^[0-9.]+:[0-9.]+$ ]] && awk -F: '{exit !($1 >= 0 && $2 > $1)}' <<< "$Q2" || die "--q2 must be MIN:MAX with 0 <= MIN < MAX"
-case "$ION" in C12) Z=6 N=6 ;; d) Z=1 N=1 ;; He4) Z=2 N=2 ;; *) die "--ion must be C12, d or He4 (Z/A = 1/2)" ;; esac
+case "$ION" in C12) Z=6 N=6 ;; d) Z=1 N=1 ;; He4) Z=2 N=2 ;; He3) Z=2 N=1 ;; *) die "--ion must be C12, d, He4 or He3" ;; esac
+[[ $BEAMS == 9x166 && $ION != He3 ]] && die "--beams 9x166 is the 3He lattice (Z/A = 2/3): use --ion He3"
+[[ $BEAMS != 9x166 && $ION == He3 ]] && die "--ion He3 (Z/A = 2/3) needs its own lattice: use --beams 9x166"
 if [[ $B0_FULL == 1 ]]; then
+  [[ $BEAMS == 9x* ]] && die "--b0-full-field: the $BEAMS lattice already has the B0 dipole at full field"
   [[ -z ${FIELD:-} ]] || die "--b0-full-field and FIELD=$FIELD both choose the lattice"
   case "$BEAMS" in 5x41) FIELD=fields/beamline_5x41.xml ;; 10x110) FIELD=fields/beamline_10x100.xml ;; esac
 fi
 case "$BEAMS" in
   5x41)   : "${EPIC_CONFIG:=epic_craterlake_5x41}" "${FIELD=fields/beamline_5x41_He4.xml}" "${AB_PRESET:=ip6_hidiv_41x5}" ;;
   10x110) : "${EPIC_CONFIG:=epic_craterlake_10x110_H2}" "${FIELD=}" "${AB_PRESET:=ip6_eAu_110x10}" ;;
-  *) die "--beams must be 5x41 or 10x110 (the light-ion lattices in epic)" ;;
+  9x130)  : "${EPIC_CONFIG:=epic_craterlake_9x130_H2}" "${FIELD=}" "${AB_PRESET:=ip6_eD_130x9}" ;;
+  9x166)  : "${EPIC_CONFIG:=epic_craterlake_9x166_He3}" "${FIELD=}" "${AB_PRESET:=ip6_eHe3_166x9}" ;;
+  *) die "--beams must be 5x41, 10x110, 9x130 or 9x166" ;;
 esac
 : "${EIC_SHELL:=$HOME/eic/eic-shell}" "${FIELDMAPS:=$HOME/eic/fieldmaps}"
 [[ -n ${EPIC_INSTALL:-} ]] || die "set EPIC_INSTALL to an epic install prefix"
@@ -340,7 +352,9 @@ if [[ $STAGE == all || $STAGE == sim ]]; then
     log "$(grep '^deexcite:' deexcite.log)"
     AB_IN=gen_deex.hepmc3
   fi
-  abconv -p "$AB_PRESET" -f hepmc3 --plot-off -o ab "$AB_IN" > abconv.log 2>&1 || { log "abconv failed"; exit 4; }
+  AB_SEED=()  # versions without --seed have a fixed random sequence; later ones draw a seed unless given one
+  if abconv --help 2>&1 | grep -q -- '--seed'; then AB_SEED=(--seed "$SEED"); echo "$SEED" > abconv_seed.txt; else echo fixed > abconv_seed.txt; fi
+  abconv -p "$AB_PRESET" -f hepmc3 --plot-off "${AB_SEED[@]}" -o ab "$AB_IN" > abconv.log 2>&1 || { log "abconv failed"; exit 4; }
   log "abconv $AB_PRESET: $(grep -c '^E ' ab.hepmc) events"
   if [[ $BEAM_NUCLEON == 1 ]]; then  # the per-nucleon beam proton EICrecon needs (#158); abconv takes two beams only
     python3 "$GCF/tools/add_beam_nucleon.py" ab.hepmc ab_nucleon.hepmc > add_beam_nucleon.log 2>&1 \
@@ -393,7 +407,12 @@ mm=$(ls work_*/calibrations/materials-map.cbor 2>/dev/null | head -1)
   for p in dd4hep npsim geant4 acts podio edm4hep edm4eic; do
     echo "container_$p=$(grep -oE " $p@[^~+ ]+" /etc/jug_info 2>/dev/null | head -1 | cut -d@ -f2)"
   done
+  # the afterburner's own version string lags its releases (0.2.1 prints 0.1.3), so take the package's too
+  echo "container_afterburner=$(grep -oE " afterburner@[^~+ ]+" /etc/jug_info 2>/dev/null | head -1 | cut -d@ -f2)"
   echo "abconv=$(abconv -v 2>&1 | tail -1)"
+  # what runs, not what the image ships (several epic releases): an install's own version, with the commit for nightlies
+  echo "epic_version=${DETECTOR_VERSION:-}"
+  echo "eicrecon_version=$(eicrecon --version 2>/dev/null | sed -n 's/^EICrecon version: *//p' | head -1)"
   echo "geant4=$(geant4-config --version 2>/dev/null)"
   echo "root=$(root-config --version 2>/dev/null)"
   echo "detector_path=$DETECTOR_PATH"
@@ -447,12 +466,16 @@ run = {
     "deexcitation": json.loads((o / "gen_deex.hepmc3.json").read_text()) if (o / "gen_deex.hepmc3.json").exists() else None,
     "genie": ({"hN_compound_nucleus": (o / "genie_override.txt").read_text().split("=", 1)[1].strip(),
                "override": str(o / "genie_xml" / "HNIntranuke2018.xml")} if (o / "genie_override.txt").exists() else None),
-    "epic": {"install": epic, "config": config, "field_swap": field or None, "git": git(epic)},
-    "eicrecon": {"install": eicrecon or None, "git": git(eicrecon) if eicrecon else None,
+    "epic": {"install": epic, "version": info.get("epic_version") or None, "config": config, "field_swap": field or None,
+             "git": git(epic)},
+    "eicrecon": {"install": eicrecon or None, "version": info.get("eicrecon_version") or None,
+                 "git": git(eicrecon) if eicrecon else None,
                  "flags": (o / "reco_flags.txt").read_text().split() if (o / "reco_flags.txt").exists() else None},
     "abconv_preset": preset,
+    "abconv_seed": ((lambda s: int(s) if s.isdigit() else s)((o / "abconv_seed.txt").read_text().strip())
+                    if (o / "abconv_seed.txt").exists() else None),
     "beam_nucleon": ((o / "add_beam_nucleon.log").exists() and "status-4 active-nucleon proton added after abconv (#158); "
-                     "Roman Pot / OMD matrix reconstruction not valid for Z/A = 1/2 beams") or None,
+                     "Roman Pot / OMD matrix reconstruction not valid for ion beams") or None,
     "container_image": image,
     "container": info,
     "material_map_matches_epic_checkout": (info.get("material_map_sha256") == exp_sha) if exp_sha and info.get("material_map_sha256") else None,

@@ -997,8 +997,8 @@ function renderEic(body, d, name) {
   }
   const p = d.eic.provenance;
   if (p) {
-    const rows = [["GCF commit", p.gcf], ["Generator", p.generator], ["epic", p.epic], ["epic config", p.epic_config], ["epic commit", p.epic_commit], ["Detector path", p.detector_path],
-      ["EICrecon", p.eicrecon], ["EICrecon commit", p.eicrecon_commit], ["Afterburner preset", p.abconv_preset], ["Container image", p.container_image], ["Container", p.container_from], ["Container built", p.container_build_date]].filter(r => r[1]);
+    const rows = [["GCF commit", p.gcf], ["Generator", p.generator], ["epic", p.epic], ["epic config", p.epic_config], ["epic version", p.epic_commit], ["Detector path", p.detector_path],
+      ["EICrecon", p.eicrecon], ["EICrecon version", p.eicrecon_commit], ["Afterburner", p.afterburner], ["Afterburner preset", p.abconv_preset], ["Afterburner seed", p.abconv_seed], ["Container image", p.container_image], ["Container", p.container_from], ["Container built", p.container_build_date]].filter(r => r[1]);
     body.append(el("details", {}, el("summary", {}, "Software"), el("dl", { class: "prov" }, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]))));
   }
 }

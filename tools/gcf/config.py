@@ -177,6 +177,10 @@ def _validate_eic(cfg):
     if eic["ion"] not in sample.ions:
         raise ConfigError(f"[eic] ion: {eic['ion']} does not go with this sample "
                           f"(allowed: {', '.join(sample.ions)})")
+    for b in eic["beams"]:
+        if eic["ion"] not in schema.EIC_BEAM_IONS[b]:
+            raise ConfigError(f"[eic] ion: {eic['ion']} does not go with the {b} lattice, which is for "
+                              f"{', '.join(schema.EIC_BEAM_IONS[b])} (its Z/A must match)")
     if eic["deexcite"] == "auto":
         eic["deexcite"] = "geant4" if "geant4" in sample.deexcite else "none"
     elif eic["deexcite"] not in sample.deexcite:

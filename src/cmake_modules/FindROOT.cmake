@@ -126,7 +126,7 @@ IF (ROOT_FOUND)
     OUTPUT_VARIABLE ROOT_LIBRARIES)
   SEPARATE_ARGUMENTS(ROOT_LIBRARIES)
 
-  LIST(APPEND ROOT_LIBRARIES -lEG -lThread -lSpectrum -lGeom)
+  LIST(APPEND ROOT_LIBRARIES -lEG -lThread -lGeom)
 
 #    -lXMLIO -lXMLParser -lTreePlayer -lVMC -lRGL -lGed -lEve -lMinuit)
 
