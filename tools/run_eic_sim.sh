@@ -7,8 +7,11 @@
 #   tools/run_eic_sim.sh --beams 5x41 --ion C12 --attempts 1500000 --out DIR [options]
 #
 # Options:
-#   --beams 5x41|10x110   electron GeV x ion GeV/c per nucleon (required)
-#   --ion C12|d|He4       target; must have Z/A = 1/2, the rigidity of the light-ion lattices (required)
+#   --beams 5x41|10x110|9x130|9x166
+#                         electron GeV x ion GeV/c per nucleon (required). 9x130 (e+d) and 9x166 (e+3He) are the
+#                         light-ion settings of ePIC's early-science programme (arXiv:2608.05377, Table 2)
+#   --ion C12|d|He4|He3   target (required). Its Z/A must be that of the lattice: 1/2 (C12, d, He4) at 5x41, 10x110
+#                         and 9x130, 2/3 (He3) at 9x166
 #   --attempts N          genQE attempts; about 13% pass the paper cuts (required)
 #   --out DIR             run directory, created; must not exist unless --stage is given (required)
 #   --q2 MIN:MAX          Q2 sampling range in GeV^2 (default 3:25). Production can be split into
@@ -21,7 +24,8 @@
 #   --b0-full-field       keep the B0 dipole at its design 1.18 T, for B0 tracker studies. The light-ion lattices
 #                         scale every magnet down (0.35 T at 5x41, 0.95 T at 10x110) for lack of real ion lattices,
 #                         but the B0 is meant to stay fixed at all energies (EIC CDR; eic/epic#508). Uses the 41 and
-#                         100 GeV proton lattices, whose other magnets are wrong for ions: no RP, OMD or ZDC results
+#                         100 GeV proton lattices, whose other magnets are wrong for ions: no RP, OMD or ZDC results.
+#                         Not needed at 9x130 and 9x166, whose lattices have the B0 at 1.18 T already
 #   --chunk-size N        events per npsim/eicrecon job (default 500)
 #   --jobs N              parallel npsim jobs (default 64; up to ~2.5 GB each single-threaded)
 #   --sim-threads N       Geant4 threads per npsim job (default 1). Many jobs of a few threads use the
@@ -54,7 +58,7 @@
 #                         (which the CLAS paper production uses) is untouched; recorded in run.json
 #   --no-beam-nucleon     do not add the per-nucleon beam proton after abconv (tools/add_beam_nucleon.py, #158).
 #                         With it EICrecon's beam-dependent outputs (InclusiveKinematics*, HadronicFinalState) are
-#                         filled; the Roman Pot / OMD matrix reconstruction is not valid for Z/A = 1/2 beams either way
+#                         filled; the Roman Pot / OMD matrix reconstruction is not valid for ion beams either way
 #   --no-cuts             convert all events instead of Q2 > 3, xB > 1.2
 #   --compress N          ROOT compression of sim/reco output (default 505 = ZSTD level 5, about a
 #                         third smaller than npsim/EICrecon's ZLIB 1; 0 keeps their output as is)
@@ -71,12 +75,13 @@
 #                     BeAGLE checkout, FLUKA 4 installation and LHAPDF 5 PDF sets for --deexcite beagle
 #                     (defaults ~/src/BeAGLE, ~/src/beagle-deps/fluka, ~/src/beagle-deps/lhapdf5/share/lhapdf/PDFsets)
 #   FIELDMAPS         directory linked as ./fieldmaps in every job (default ~/eic/fieldmaps)
-#   EPIC_CONFIG       detector config (default epic_craterlake_5x41 for 5x41, epic_craterlake_10x110_H2 for 10x110)
+#   EPIC_CONFIG       detector config (default epic_craterlake_5x41, _10x110_H2, _9x130_H2 or _9x166_He3)
 #   FIELD             beamline field file swapped into the config (default fields/beamline_5x41_He4.xml for
-#                     5x41; none for 10x110, whose H2 config already has the Z/A = 1/2 field).
+#                     5x41; none for the others, whose configs already have the field of their Z/A).
 #                     --b0-full-field sets it
-#   AB_PRESET         abconv preset (default ip6_hidiv_41x5 / ip6_eAu_110x10). abconv has no light-ion
-#                     preset, so C12, d and He4 borrow one, an approximation: 25 mrad crossing angle
+#   AB_PRESET         abconv preset (default ip6_hidiv_41x5 / ip6_eAu_110x10 / ip6_eD_130x9 / ip6_eHe3_166x9).
+#                     The 9 GeV presets are the afterburner's own for these beams. It has no light-ion preset at
+#                     5x41 and 10x110, so C12, d and He4 borrow one there, an approximation: 25 mrad crossing angle
 #                     plus 0.1 mrad vertical, that preset's ion divergence and bunch length, no
 #                     momentum spread. At 5x41 the stand-in is the 41 GeV proton beam (7.5 cm bunch,
 #                     vertex z spread about 38 mm rms): ip6_eAu_41x5's 11.6 cm is the Au (and Pb)
@@ -133,15 +138,20 @@ die() { echo "run_eic_sim: $*" >&2; exit 2; }
 [[ -n $BEAMS && -n $ION && -n $OUT ]] || die "--beams, --ion and --out are required (see --help)"
 [[ $STAGE == all || $STAGE == gen ]] && [[ -z $ATTEMPTS ]] && die "--attempts is required"
 [[ $Q2 =~ ^[0-9.]+:[0-9.]+$ ]] && awk -F: '{exit !($1 >= 0 && $2 > $1)}' <<< "$Q2" || die "--q2 must be MIN:MAX with 0 <= MIN < MAX"
-case "$ION" in C12) Z=6 N=6 ;; d) Z=1 N=1 ;; He4) Z=2 N=2 ;; *) die "--ion must be C12, d or He4 (Z/A = 1/2)" ;; esac
+case "$ION" in C12) Z=6 N=6 ;; d) Z=1 N=1 ;; He4) Z=2 N=2 ;; He3) Z=2 N=1 ;; *) die "--ion must be C12, d, He4 or He3" ;; esac
+[[ $BEAMS == 9x166 && $ION != He3 ]] && die "--beams 9x166 is the 3He lattice (Z/A = 2/3): use --ion He3"
+[[ $BEAMS != 9x166 && $ION == He3 ]] && die "--ion He3 (Z/A = 2/3) needs its own lattice: use --beams 9x166"
 if [[ $B0_FULL == 1 ]]; then
+  [[ $BEAMS == 9x* ]] && die "--b0-full-field: the $BEAMS lattice already has the B0 dipole at full field"
   [[ -z ${FIELD:-} ]] || die "--b0-full-field and FIELD=$FIELD both choose the lattice"
   case "$BEAMS" in 5x41) FIELD=fields/beamline_5x41.xml ;; 10x110) FIELD=fields/beamline_10x100.xml ;; esac
 fi
 case "$BEAMS" in
   5x41)   : "${EPIC_CONFIG:=epic_craterlake_5x41}" "${FIELD=fields/beamline_5x41_He4.xml}" "${AB_PRESET:=ip6_hidiv_41x5}" ;;
   10x110) : "${EPIC_CONFIG:=epic_craterlake_10x110_H2}" "${FIELD=}" "${AB_PRESET:=ip6_eAu_110x10}" ;;
-  *) die "--beams must be 5x41 or 10x110 (the light-ion lattices in epic)" ;;
+  9x130)  : "${EPIC_CONFIG:=epic_craterlake_9x130_H2}" "${FIELD=}" "${AB_PRESET:=ip6_eD_130x9}" ;;
+  9x166)  : "${EPIC_CONFIG:=epic_craterlake_9x166_He3}" "${FIELD=}" "${AB_PRESET:=ip6_eHe3_166x9}" ;;
+  *) die "--beams must be 5x41, 10x110, 9x130 or 9x166" ;;
 esac
 : "${EIC_SHELL:=$HOME/eic/eic-shell}" "${FIELDMAPS:=$HOME/eic/fieldmaps}"
 [[ -n ${EPIC_INSTALL:-} ]] || die "set EPIC_INSTALL to an epic install prefix"
@@ -452,7 +462,7 @@ run = {
                  "flags": (o / "reco_flags.txt").read_text().split() if (o / "reco_flags.txt").exists() else None},
     "abconv_preset": preset,
     "beam_nucleon": ((o / "add_beam_nucleon.log").exists() and "status-4 active-nucleon proton added after abconv (#158); "
-                     "Roman Pot / OMD matrix reconstruction not valid for Z/A = 1/2 beams") or None,
+                     "Roman Pot / OMD matrix reconstruction not valid for ion beams") or None,
     "container_image": image,
     "container": info,
     "material_map_matches_epic_checkout": (info.get("material_map_sha256") == exp_sha) if exp_sha and info.get("material_map_sha256") else None,

@@ -1196,6 +1196,27 @@ class TestEicStage(GuiCase):
         with self.assertRaises(config.ConfigError):
             config.validate({"run": {"stages": ["eic", "generate"]}, "eic": {}, "generate": {}})
 
+    def test_a_target_needs_the_lattice_of_its_rigidity(self):
+        """The config and the driver must agree on which target goes with which beams."""
+        from gcf import config, runner, schema
+        env = {k: v for k, v in os.environ.items() if k != "EPIC_INSTALL"}
+        for beams in schema.EIC_BEAMS:
+            for ion in schema.EIC_IONS:
+                allowed = ion in schema.EIC_BEAM_IONS[beams]
+                with self.subTest(beams=beams, ion=ion):
+                    if allowed:
+                        self.assertEqual(config.validate(self.config(beams=[beams], ion=ion))["eic"]["beams"], [beams])
+                    else:
+                        with self.assertRaises(config.ConfigError):
+                            config.validate(self.config(beams=[beams], ion=ion))
+                    # the driver checks the pair first; with a good one it stops at the missing EPIC_INSTALL
+                    out = subprocess.run([str(runner.RUN_EIC_SIM), "--beams", beams, "--ion", ion, "--attempts", "1",
+                                          "--out", str(Path(self.gui.tmp) / "never")], capture_output=True, text=True, env=env)
+                    self.assertEqual(out.returncode, 2)
+                    self.assertEqual("set EPIC_INSTALL" in out.stderr, allowed, out.stderr)
+        with self.assertRaises(config.ConfigError):     # one target for all beam settings of a run
+            config.validate(self.config(beams=["9x130", "9x166"], ion="d"))
+
     def test_it_counts_towards_the_cpu_limit(self):
         from gcf import gui
         self.assertEqual(gui.App.cpus_of_config({"run": {"stages": ["eic"]}, "eic": {"sim_jobs": 4, "sim_threads": 8, "reco_jobs": 6}}), 32)

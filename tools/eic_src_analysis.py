@@ -46,6 +46,8 @@ import awkward as ak
 import numpy as np
 import uproot
 
+from gcf2hepmc import IONS  # (Z, A, nuclear mass) per target; this script's directory is on sys.path
+
 TRACKERS = {"B0TrackerHits": 3, "ForwardOffMTrackerHits": 2, "ForwardRomanPotHits": 2}
 ZDC_HITS = ["HcalFarForwardZDCHits", "EcalFarForwardZDCHits"]
 ZDC_CLUSTERS = ["HcalFarForwardZDCClusterAssociations", "EcalFarForwardZDCClusterAssociations"]
@@ -449,7 +451,7 @@ def extract(run, jobs):
         out["lead_type"] = g["lead_type"][num]  # the struck nucleon (no final-state leading nucleon)
     if run_kind == "2N":
         out["cc1_2021_ratio"] = cc1_2021_ratio(e_irf, pe, g["pLead"][num], g["lead_type"][num] == 2212)
-    z, a, m = {"C12": (6, 12, 11.174863), "d": (1, 2, 1.875613), "He4": (2, 4, 3.727379)}[beams["ion"]]
+    z, a, m = IONS[beams["ion"]]
     for role, (pb, tb) in gen_roles.items():
         p = g[pb][num]
         out[f"{role}_type"] = g[tb][num]
@@ -590,10 +592,12 @@ def load(dirs):
 #        (Boeglin et al., PRL 107, 262501, doi:10.1103/PhysRevLett.107.262501).
 #   He4: 0.72 = 4^-0.24, Garrow et al.'s world-data fit T = c A^alpha (c consistent with 1, alpha = -0.24
 #        for Q2 >= 1.8 GeV^2, fitted to d, C and Fe); there is no 4He(e,e'p) measurement at these Q2.
+#   He3: 0.77 = 3^-0.24, the same fit; not measured either.
 TRANSPARENCY = {"C12": (0.5, "PRC 105, 034001 convention"),
                 "d": (0.90, "D(e,e'p), Garrow et al., PRC 66, 044613"),
-                "He4": (0.72, "A^-0.24 fit of Garrow et al., PRC 66, 044613; not measured")}
-ION_A = {"C12": 12, "d": 2, "He4": 4}
+                "He4": (0.72, "A^-0.24 fit of Garrow et al., PRC 66, 044613; not measured"),
+                "He3": (0.77, "A^-0.24 fit of Garrow et al., PRC 66, 044613; not measured")}
+ION_A = {ion: IONS[ion][1] for ion in TRANSPARENCY}
 
 
 def cascade_ran(generator, a):
@@ -1601,7 +1605,7 @@ def main():
     p.add_argument("-o", "--outdir", required=True)
     p.add_argument("--lumi-fb", type=float, default=10.0, help="integrated luminosity per nucleus [fb^-1] (default 10)")
     p.add_argument("--transparency", type=float, help="flat nucleon transparency factor for every setting (default: per "
-                   "run from run.json, 1 where the GENIE cascade ran, else by target: C12 0.5, d 0.90, He4 0.72; see "
+                   "run from run.json, 1 where the GENIE cascade ran, else by target: C12 0.5, d 0.90, He4 0.72, He3 0.77; see "
                    "TRANSPARENCY)")
     p.add_argument("--cc1", choices=("fixed", "2021"), default="fixed",
                    help="cross section: fixed (current cc1, default) or 2021 (cc1 before the #33 fix, as PRC 105, "

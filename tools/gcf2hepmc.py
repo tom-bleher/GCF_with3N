@@ -342,7 +342,7 @@ def main():
                         key = f"Z={z2},A={a2}"
                         skipped_remnant[key] = skipped_remnant.get(key, 0) + 1
                 else:
-                    p, m = a["pAm2"][i], float(m_am2[i])
+                    p, m = a["pAm2"][i], PDG_MASS.get(pdg, float(m_am2[i]))  # 3He: a nucleon, at its own mass like the pair
                     d_above_pn += (z2, a2) == (1, 2) and m > M_P + M_N
                     parts.append((pdg, *p, math.sqrt(m * m + p @ p), m))
             events.append(parts)
@@ -367,6 +367,9 @@ def main():
                 else:
                     p2, e2 = a["pAm2"][i], float(a["EAm2"][i])
                     m2 = math.sqrt(max(e2 * e2 - p2 @ p2, 0.0))
+                    if a2 == 1:  # 3He: a nucleon, at its own mass like the recoil
+                        m2 = PDG_MASS[rpdg]
+                        e2 = math.sqrt(m2 * m2 + p2 @ p2)
                     d_above_pn += (z2, a2) == (1, 2) and m2 > M_P + M_N
                     parts.append((rpdg, *p2, e2, m2))
             events.append(parts)

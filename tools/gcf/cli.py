@@ -112,7 +112,7 @@ model = "hA"
 target = [12, 6]      # only needed if the file has no target_A/target_Z
 """,
     "eic": """\
-# 12C SRC pairs through the ePIC chain at both light-ion settings (tools/run_eic_sim.sh:
+# 12C SRC pairs through the ePIC chain at two light-ion settings (tools/run_eic_sim.sh:
 # generator -> gcf2hepmc -> afterburner -> npsim -> eicrecon), then the PRC 105, 034001 figures.
 # These are 1% of the production statistics, about 2000 events per setting.
 [run]
@@ -123,8 +123,8 @@ seed = 0              # 0: draw one; the saved config records it. Slice i uses s
 
 [eic]
 sample = "src"        # src, fsi, mf, 3n, 3n_fsi, dis
-beams = ["5x41", "10x110"]
-ion = "C12"           # C12, d, He4
+beams = ["5x41", "10x110"]   # also "9x130" and "9x166" (He3), ePIC's early-science settings for d and 3He
+ion = "C12"           # C12, d, He4; He3 at 9x166 only
 slices = [[3, 5, 9600], [5, 12, 3770], [12, 25, 2260]]   # Q2 min, Q2 max [GeV^2], attempts
 deexcite = "auto"     # auto, none, geant4, beagle
 sim_jobs = 8
