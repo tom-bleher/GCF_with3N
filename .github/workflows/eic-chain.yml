@@ -1,0 +1,96 @@
+# A few events through the whole ePIC chain on the eic-shell container, at each light-ion setting:
+# build the generators, generate, convert, afterburn, npsim, eicrecon, extract, check (tools/validation/check_eic_run.py).
+# The container is a nightly that changes under us, hence also the weekly run.
+name: ePIC chain
+
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/eic-chain.yml
+      - src/CMakeLists.txt
+      - src/cmake_modules/**
+      - src/include/**
+      - src/libraries/**
+      - src/programs/CMakeLists.txt
+      - src/programs/gen*/*.cc
+      - src/programs/gen*/*.hh
+      - src/programs/gen*/CMakeLists.txt
+      - tools/*.py
+      - tools/*.sh
+      - tools/deexcite/**
+      - tools/validation/check_eic_run.py
+  push:
+    branches: [master]
+    paths: *paths
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: eic_xl release (nightly, or e.g. 26.11.0-stable)
+        default: nightly
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  release: ${{ inputs.release || 'nightly' }}
+
+jobs:
+  chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: C12_5x41, args: --beams 5x41 --ion C12 --deexcite geant4 }
+          - { name: d_9x130, args: --beams 9x130 --ion d }
+          - { name: He3_9x166, args: --beams 9x166 --ion He3 }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cvmfs-contrib/github-action-cvmfs@v5
+      - name: Build the generators
+        uses: eic/run-cvmfs-osg-eic-shell@v1.6.0
+        with:
+          platform-release: eic_xl:${{ env.release }}
+          run: tools/build_eic.sh
+      - name: Run the chain
+        uses: eic/run-cvmfs-osg-eic-shell@v1.6.0
+        with:
+          platform-release: eic_xl:${{ env.release }}
+          # two chunks, so that a chunk boundary is covered
+          run: |
+            tools/run_eic_sim.sh ${{ matrix.args }} --attempts 20000 --max-events 10 --chunk-size 5 \
+              --jobs 2 --reco-jobs 2 --out ci_${{ matrix.name }}
+      - name: Extract and check
+        uses: eic/run-cvmfs-osg-eic-shell@v1.6.0
+        with:
+          platform-release: eic_xl:${{ env.release }}
+          run: |
+            tools/eic_src_analysis.py extract ci_${{ matrix.name }} || true
+            tools/validation/check_eic_run.py ci_${{ matrix.name }} --markdown summary.md
+      - name: Summary
+        if: always()
+        run: |
+          [ ! -f summary.md ] || cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          tail -n 30 ci_*/run.log ci_*/container_stage.log || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            ci_*/*.json
+            ci_*/*.log
+            ci_*/*.txt
+            ci_*/geometry.xml
+            ci_*/analysis_events.npz
+            ci_*/gen.hepmc3
+            ci_*/reco_*.edm4eic.root
+          if-no-files-found: warn

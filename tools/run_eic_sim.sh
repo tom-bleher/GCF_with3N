@@ -6,6 +6,10 @@
 # Usage:
 #   tools/run_eic_sim.sh --beams 5x41 --ion C12 --attempts 1500000 --out DIR [options]
 #
+# Start it on the host, or inside eic-shell after tools/build_eic.sh: then the generator runs in the
+# container too and nothing is needed on the host, but the GENIE generators (genQE_FSI, genQE_3N_FSI) and
+# --deexcite beagle are host only.
+#
 # Options:
 #   --beams 5x41|10x110|9x130|9x166
 #                         electron GeV x ion GeV/c per nucleon (required). 9x130 (e+d) and 9x166 (e+3He) are the
@@ -68,13 +72,17 @@
 #                         that have not succeeded yet. record rewrites run.json.
 #
 # Environment:
-#   EPIC_INSTALL      epic install prefix (required), e.g. ~/eic/dev/epic_craterlake_5x41/install
-#   EICRECON_INSTALL  EICrecon install prefix (required for reco); /opt/local is the container's
-#   EIC_SHELL         eic-shell launcher (default ~/eic/eic-shell)
+#   EPIC_INSTALL      epic install prefix (required on the host), e.g. ~/eic/dev/epic_craterlake_5x41/install.
+#                     Inside eic-shell the default is the container's nightly, /opt/detector/epic-main
+#   EICRECON_INSTALL  EICrecon install prefix (required for reco on the host); /opt/local is the container's,
+#                     and the default inside it
+#   EIC_SHELL         eic-shell launcher (default ~/eic/eic-shell); not used inside eic-shell
+#   GCF_EIC_BUILD     where tools/build_eic.sh built the generators (default build/eic); used inside eic-shell
 #   BEAGLESYS, FLUPRO, LHAPATH
 #                     BeAGLE checkout, FLUKA 4 installation and LHAPDF 5 PDF sets for --deexcite beagle
 #                     (defaults ~/src/BeAGLE, ~/src/beagle-deps/fluka, ~/src/beagle-deps/lhapdf5/share/lhapdf/PDFsets)
-#   FIELDMAPS         directory linked as ./fieldmaps in every job (default ~/eic/fieldmaps)
+#   FIELDMAPS         directory linked as ./fieldmaps in every job (default ~/eic/fieldmaps; inside eic-shell the
+#                     geometry's own, if that does not exist)
 #   EPIC_CONFIG       detector config (default epic_craterlake_5x41, _10x110_H2, _9x130_H2 or _9x166_He3)
 #   FIELD             beamline field file swapped into the config (default fields/beamline_5x41_He4.xml for
 #                     5x41; none for the others, whose configs already have the field of their Z/A).
@@ -155,14 +163,27 @@ case "$BEAMS" in
   9x166)  : "${EPIC_CONFIG:=epic_craterlake_9x166_He3}" "${FIELD=}" "${AB_PRESET:=ip6_eHe3_166x9}" ;;
   *) die "--beams must be 5x41, 10x110, 9x130 or 9x166" ;;
 esac
-: "${EIC_SHELL:=$HOME/eic/eic-shell}" "${FIELDMAPS:=$HOME/eic/fieldmaps}"
+GENQE_DIR=$GCF/src/programs/genQE_FSI/build SUITE_DIR=$GCF/build/programs   # host builds (install.sh)
+if [[ -f /etc/jug_info ]]; then  # started inside eic-shell
+  IN_CONTAINER=1 EIC_SHELL=""
+  : "${GCF_EIC_BUILD:=$GCF/build/eic}" "${EPIC_INSTALL:=/opt/detector/epic-main}" "${EICRECON_INSTALL:=/opt/local}"
+  GENQE_DIR=$GCF_EIC_BUILD/genQE_FSI SUITE_DIR=$GCF_EIC_BUILD/suite/programs
+  [[ $GEN != genQE_FSI && $GEN != genQE_3N_FSI ]] || die "$GEN needs GENIE, which the container does not have: start this on the host"
+  [[ $DEEX != beagle ]] || die "--deexcite beagle: start this on the host"
+  [[ ! ( $STAGE == all || $STAGE == gen ) || -x $GENQE_DIR/genQE ]] || die "no $GENQE_DIR/genQE: run tools/build_eic.sh first"
+  if [[ -z ${FIELDMAPS:-} && ! -d $HOME/eic/fieldmaps ]]; then FIELDMAPS=$EPIC_INSTALL/share/epic/fieldmaps; fi
+else
+  IN_CONTAINER=0
+  : "${EIC_SHELL:=$HOME/eic/eic-shell}"
+fi
+: "${FIELDMAPS:=$HOME/eic/fieldmaps}"
 [[ -n ${EPIC_INSTALL:-} ]] || die "set EPIC_INSTALL to an epic install prefix"
 if [[ ! -f $EPIC_INSTALL/bin/thisepic.sh ]]; then
   # container-only installs (e.g. /opt/detector/epic-main) are checked inside eic-shell
   [[ $EPIC_INSTALL == /opt/* ]] || die "EPIC_INSTALL=$EPIC_INSTALL has no bin/thisepic.sh"
   echo "run_eic_sim: $EPIC_INSTALL is not visible on the host; assuming it exists in the container" >&2
 fi
-[[ -x $EIC_SHELL ]] || die "EIC_SHELL=$EIC_SHELL is not executable"
+[[ $IN_CONTAINER == 1 || -x $EIC_SHELL ]] || die "EIC_SHELL=$EIC_SHELL is not executable"
 [[ -d $FIELDMAPS ]] || die "FIELDMAPS=$FIELDMAPS is not a directory"
 if [[ $STAGE == all || $STAGE == reco || $STAGE == resume ]]; then
   [[ -n ${EICRECON_INSTALL:-} ]] || die "set EICRECON_INSTALL"
@@ -198,10 +219,12 @@ log() { echo "[$(date +%T)] $*" | tee -a run.log; }
 
 # ---------------------------------------------------------------- generation (host)
 if [[ $STAGE == all || $STAGE == gen ]]; then
-  set +u  # thisroot.sh reads unset variables
-  # shellcheck disable=SC1091
-  source "$GCF/setup_env.sh" > /dev/null
-  set -u
+  if [[ $IN_CONTAINER == 0 ]]; then
+    set +u  # thisroot.sh reads unset variables
+    # shellcheck disable=SC1091
+    source "$GCF/setup_env.sh" > /dev/null
+    set -u
+  fi
   E_IRF=$("$GCF/tools/gcf2hepmc.py" --beams "$BEAMS" --ion "$ION" --print-ebeam-irf)
   printf 'QSq %s %s\n' "${Q2%%:*}" "${Q2##*:}" > ps.txt
   case "$GEN" in genQE|genQE_FSI|genDIS|genQE_3N_FSI) ;; *) die "--generator must be genQE, genQE_FSI, genDIS or genQE_3N_FSI" ;; esac
@@ -227,9 +250,9 @@ if [[ $STAGE == all || $STAGE == gen ]]; then
   CONV_ARGS=()
   case "$GEN" in
     genQE|genQE_FSI)
-      CMD=("$GCF/src/programs/genQE_FSI/build/$GEN" "$Z" "$N" "$E_IRF" gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED") ;;
+      CMD=("$GENQE_DIR/$GEN" "$Z" "$N" "$E_IRF" gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED") ;;
     genDIS)
-      CMD=("$GCF/build/programs/genDIS/genDIS" "$Z" "$N" "$E_IRF" "$GCF/src/libraries/cross_sections/CTEQ/ct18nn.00.pds"
+      CMD=("$SUITE_DIR/genDIS/genDIS" "$Z" "$N" "$E_IRF" "$GCF/src/libraries/cross_sections/CTEQ/ct18nn.00.pds"
            gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED") ;;
     genQE_3N_FSI)
       # the rest-frame electron scatters by a fraction of a degree; the window scales as 1/E_IRF
@@ -422,7 +445,11 @@ mm=$(ls work_*/calibrations/materials-map.cbor 2>/dev/null | head -1)
   echo "eicrecon=$(command -v eicrecon 2>/dev/null)"
 } > container_info.txt
 EOF
-  printf '%s\n' "bash $OUT/container_stage.sh" | "$EIC_SHELL" > container_stage.log 2>&1 || true
+  if [[ $IN_CONTAINER == 1 ]]; then
+    bash "$OUT/container_stage.sh" > container_stage.log 2>&1 || true
+  else
+    printf '%s\n' "bash $OUT/container_stage.sh" | "$EIC_SHELL" > container_stage.log 2>&1 || true
+  fi
   tail -n 20 run.log
 fi
 
@@ -445,7 +472,8 @@ info = {}
 if (o / "container_info.txt").exists():
     info = dict(l.split("=", 1) for l in (o / "container_info.txt").read_text().splitlines() if "=" in l)
 # the image the container stage reported (SIF can override the one named in eic-shell), else eic-shell's
-sif = ([info["container_image"]] if info.get("container_image") else []) + re.findall(r"/[^ ${}:]+\.sif", Path(shell).read_text())
+sif = ([info["container_image"]] if info.get("container_image") else []) \
+    + (re.findall(r"/[^ ${}:]+\.sif", Path(shell).read_text()) if shell else [])
 sif = [s for s in sif if Path(s).exists()]
 image = {"path": sif[0], "size": Path(sif[0]).stat().st_size,
          "mtime": datetime.fromtimestamp(Path(sif[0]).stat().st_mtime).isoformat(timespec="seconds")} if sif else None

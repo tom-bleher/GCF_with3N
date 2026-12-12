@@ -210,8 +210,22 @@ the same production chain, from the GUI ("EIC / ePIC") or from a config:
 ./gcf run --resume runs/c12_epic/config.toml   # finish what did not succeed
 ```
 
-Start it on the host, not inside eic-shell: the generators run on the host, and
-the chain enters the container for the rest.
+Start `gcf` on the host, not inside eic-shell: the generators run on the host, and
+the chain enters the container for the rest. `run_eic_sim.sh` itself also runs
+entirely inside eic-shell, with nothing installed on the host:
+
+```bash
+eic-shell
+tools/build_eic.sh                   # genQE, the suite and the de-excitation tool, with the container's ROOT
+tools/run_eic_sim.sh --beams 9x130 --ion d --attempts 200000 --out d_9x130
+tools/eic_src_analysis.py extract d_9x130
+tools/validation/check_eic_run.py d_9x130    # did every event survive, with its weight and kinematics?
+```
+
+The container has no GENIE, so the FSI, mean-field and 3N samples need the host.
+[`.github/workflows/eic-chain.yml`](../.github/workflows/eic-chain.yml) runs these
+steps on the nightly container for three beam settings, on pull requests that touch
+the chain and once a week, because the nightly changes under us.
 
 - **Samples** are the productions': SRC pairs (`genQE`), SRC pairs with GENIE
   FSI, the mean field, 3N SRC with and without FSI, tagged DIS. Each sets its
