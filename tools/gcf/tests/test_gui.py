@@ -1205,7 +1205,9 @@ class TestEicStage(GuiCase):
                 allowed = ion in schema.EIC_BEAM_IONS[beams]
                 with self.subTest(beams=beams, ion=ion):
                     if allowed:
-                        self.assertEqual(config.validate(self.config(beams=[beams], ion=ion))["eic"]["beams"], [beams])
+                        cfg = config.validate(self.config(beams=[beams], ion=ion))
+                        self.assertEqual(cfg["eic"]["beams"], [beams])
+                        self.assertGreater(runner.eic_cost(cfg)[2], 0)
                     else:
                         with self.assertRaises(config.ConfigError):
                             config.validate(self.config(beams=[beams], ion=ion))

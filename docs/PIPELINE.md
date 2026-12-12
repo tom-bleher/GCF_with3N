@@ -256,7 +256,7 @@ Each slice is a directory `<run>/<beams>_q2_<min>_<max>` as `run_eic_sim.sh`
 leaves it. Figures, their PNGs and `summary.json` go to `<run>/plots`. The check
 before a run looks at the installs from inside the container, and at disk and
 memory against the rough cost per event of the productions (about 1 MB per event
-and 3-4.5 core-seconds per event at 5x41-10x110).
+and 3-5.5 core-seconds per event, least at 5x41).
 
 A chunk that fails stops the run with a message naming its log; "Resume" (or
 `--resume`) keeps finished slices and chunks and runs only what did not succeed.

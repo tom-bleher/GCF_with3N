@@ -323,9 +323,10 @@ def eic_test_slices(sample, ion):
     return [[a, b, max(100, n // 100)] for a, b, n in eic_production(sample, ion)]
 
 
-# Rough cost per event through npsim + eicrecon, from the 2026-10 productions on 12C at 5x41 and 10x110.
+# Rough cost per event through npsim + eicrecon: the 2026-10 productions on 12C at 5x41 and 10x110, 400-event runs of
+# d at 9x130 and 3He at 9x166.
 EIC_MB_PER_EVENT = 1.05
-EIC_CORE_S_PER_EVENT = {"5x41": 3.0, "10x110": 4.5}
+EIC_CORE_S_PER_EVENT = {"5x41": 3.0, "10x110": 4.5, "9x130": 4.5, "9x166": 5.5}
 EIC_GB_PER_SIM_JOB = {True: 2.5, False: 2.9}     # single-threaded npsim job: True; multithreaded: False
 EIC_GB_PER_RECO_JOB = 3.1
 
