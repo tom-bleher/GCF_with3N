@@ -127,6 +127,7 @@ beams = ["5x41", "10x110"]   # also "9x130" and "9x166" (He3), ePIC's early-scie
 ion = "C12"           # C12, d, He4; He3 at 9x166 only
 slices = [[3, 5, 9600], [5, 12, 3770], [12, 25, 2260]]   # Q2 min, Q2 max [GeV^2], attempts
 deexcite = "auto"     # auto, none, geant4, beagle
+# hadronize = true    # dis sample: hadrons of the struck nucleon, from Pythia 8
 sim_jobs = 8
 sim_threads = 1
 reco_jobs = 8

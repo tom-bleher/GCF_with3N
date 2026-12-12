@@ -25,7 +25,8 @@ Supported inputs (detected from the tree):
     the mAm2 branch; use --no-remnant for files written before it existed.
     The remnant is skipped when it is not a bound nucleus (e.g. nn, pp).
   * genDIS, tree genT with pHadron: tagged DIS off an SRC pair. The electron, the recoil and the A-2
-    remnant are written; the struck system is a single unhadronized four-vector and is left out.
+    remnant are written. The struck system is a single unhadronized four-vector: it is left out, or with
+    --struck-system written as a status 3 string for tools/hadronize.
   * genQE_FSI and genQE_3N_FSI, tree genT with the part_* list, and
     SRC_analysis_2N, tree events: the scattered electron plus the final-state
     particle list (post-FSI, or the unscattered nucleons with FSI off). GENIE
@@ -54,6 +55,7 @@ M_E = 0.51099895e-3
 M_P = 0.93827208816
 M_N = 0.93956542052
 M_N_GCF = 0.93892  # nucleon mass the GCF generators put on shell (particleMasses.hh)
+STRING = 92  # PDG code of a string, for genDIS's struck system
 M_U = 0.9314941024  # atomic mass unit [GeV], as in nuclearMasses.hh
 
 # Target nuclei: (Z, A, nuclear mass [GeV]); masses as in nuclearMasses.hh
@@ -92,7 +94,7 @@ def cascade_residual(z_t, a_t, m_t, omega, q, lead, rec, p_am2, parts, rng):
     GENIE hN does not conserve energy for it, so E* is modelled: the pre-cascade E* of the GCF remnant, exact from
     the generator's conserved kinematics (on-shell nucleons of mass M_N_GCF), plus E_F - T_h per extra nucleon the
     cascade removed. lead and rec are (pdg, p) of the generated nucleons (rec pdg 0: mean field, no recoil); parts
-    the final hadrons as (pdg, px, py, pz, E, m). Returns (particles as (pdg, px, py, pz, E, m, estar or None),
+    the final hadrons as (pdg, px, py, pz, E, m). Returns (particles as (pdg, px, py, pz, E, m, {attribute: value} or None),
     info) or raises ValueError for a hadron of unknown charge."""
     gen = [x for x in (lead, rec) if x[0]]
     z_pre = z_t - sum(pdg == 2212 for pdg, _ in gen)
@@ -129,7 +131,7 @@ def cascade_residual(z_t, a_t, m_t, omega, q, lead, rec, p_am2, parts, rng):
         info["split"] = True
         return out, info
     m = liquid_drop_mass(z_res, a_res) + max(estar, 0.0)
-    return [(ion_pdg(z_res, a_res), *p_res, math.sqrt(m * m + p_res @ p_res), m, estar)], info
+    return [(ion_pdg(z_res, a_res), *p_res, math.sqrt(m * m + p_res @ p_res), m, {"estar": f"{estar:.10e}"})], info
 
 
 def parse_args():
@@ -156,6 +158,9 @@ def parse_args():
                     help="even out the weights before the costly simulation: keep about N of the passing events, each with "
                          "probability min(1, w / w_ref), at weight max(w, w_ref). w_ref is chosen for N and stored in the "
                          "JSON file. Cross sections are unchanged on average")
+    ap.add_argument("--struck-system", action="store_true",
+                    help="genDIS: write the struck system as a status 3 particle (PDG 92) with the attribute struck_quark, "
+                         "the input of tools/hadronize")
     ap.add_argument("--generator", help="generator program, with any flags worth recording, for the run header")
     ap.add_argument("--first", type=int, default=0, help="first tree entry to consider")
     ap.add_argument("-n", "--max-events", type=int, help="write at most this many events")
@@ -330,11 +335,13 @@ def main():
                     "max_over_w_ref": float(ws.max() / hi), "n_eff": float(ws.sum() ** 2 / (ws**2).sum())}
     idx = np.flatnonzero(sel)[: args.max_events]
 
-    # Final-state particles per selected entry, as (pdg, px, py, pz, E, m) in the rest frame.
+    # Final-state particles per selected entry, as (pdg, px, py, pz, E, m[, attributes or None[, status]]) in the rest frame.
     events = []
     balance = 0.0
     skipped_remnant = {}
     res_stats = {"species": {}, "holes": [], "estar": [], "estar_pre": [], "split": 0}
+    if args.struck_system and kind != "genDIS":
+        sys.exit("--struck-system: only genDIS trees have one")
     d_above_pn = 0  # deuteron remnants (4He pn pairs) given a mass above the p + n threshold by E* (-M, -E)
     if kind == "genQE":
         a = {b: t[b].array(library="np", entry_start=sl.start, entry_stop=sl.stop)
@@ -369,12 +376,14 @@ def main():
             events.append(parts)
     elif kind == "genDIS":
         # Tagged DIS off an SRC pair: the electron, the recoil and the A-2 remnant. The struck system
-        # (pHadron, EHadron) is a single unhadronized four-vector, so it is not written; the recoil
-        # tagging does not depend on it.
+        # (pHadron, EHadron) is a single unhadronized four-vector; the recoil tagging does not depend on it.
         a = {b: t[b].array(library="np", entry_start=sl.start, entry_stop=sl.stop)
-             for b in ("pRec", "pAm2", "EAm2", "lead_type", "rec_type")}
+             for b in ("pRec", "ERec", "pAm2", "EAm2", "pHadron", "EHadron", "ipart", "lead_type", "rec_type")}
         z, a_num, m_a = IONS[args.ion]
         for i in idx:
+            d = np.append(k[i, :3] + a["pHadron"][i] + a["pRec"][i] + a["pAm2"][i] - [0.0, 0.0, e_run],
+                          k[i, 3] + a["EHadron"][i] + a["ERec"][i] + a["EAm2"][i] - e_run - m_a)
+            balance = max(balance, float(np.max(np.abs(d))))
             parts = [(11, *k[i, :3], math.hypot(np.linalg.norm(k[i, :3]), M_E), M_E)]
             pdg, p = int(a["rec_type"][i]), a["pRec"][i]
             m = PDG_MASS[pdg]
@@ -393,7 +402,14 @@ def main():
                         e2 = math.sqrt(m2 * m2 + p2 @ p2)
                     d_above_pn += (z2, a2) == (1, 2) and m2 > M_P + M_N
                     parts.append((rpdg, *p2, e2, m2))
+            if args.struck_system:
+                ph, eh, f = a["pHadron"][i], float(a["EHadron"][i]), int(a["ipart"][i])
+                quark = {1: 2, 2: 1}.get(abs(f), abs(f)) * (1 if f > 0 else -1)  # CTEQ numbers u 1 and d 2 (#145)
+                parts.append((STRING, *ph, eh, math.sqrt(eh * eh - ph @ ph), {"struck_quark": quark}, 3))
             events.append(parts)
+        if args.struck_system and balance > 1e-6 * e_run:
+            sys.exit(f"{args.input}: the struck system violates four-momentum conservation by up to {balance:.3g} GeV "
+                     "(genDIS before #88): rebuild and regenerate")
     else:
         b = {n: t[n].array(library="np", entry_start=sl.start, entry_stop=sl.stop)
              for n in ("part_pdg", "part_px", "part_py", "part_pz", "part_E")}
@@ -449,12 +465,13 @@ def main():
             attrs = f"A 0 GenCrossSection {sigma_pb:.8e} {err_pb:.8e} {len(idx)} {attempts:.0f}\n" if attempts else ""
             if struck is not None:
                 attrs += f"A 0 struck_nucleon_pdg {struck[i]}\n"
-            # the residual nucleus' E* for tools/deexcite (#210)
-            attrs += "".join(f"A {j + 3} estar {p[6]:.10e}\n" for j, p in enumerate(parts) if len(p) > 6 and p[6] is not None)
+            # the residual nucleus' E* for tools/deexcite (#210), the struck quark for tools/hadronize
+            attrs += "".join(f"A {j + 3} {name} {value}\n" for j, p in enumerate(parts) if len(p) > 6 and p[6]
+                             for name, value in p[6].items())
             out.write(f"E {i + sl.start} 1 {len(parts) + 2}\nU GEV MM\nW {w[i]:.10e}\n{attrs}{beams}")
-            for j, (pdg, px, py, pz, e, m, *_) in enumerate(parts):
+            for j, (pdg, px, py, pz, e, m, *more) in enumerate(parts):  # more: attributes, status
                 lx, ly, lz, le = frame(px, py, pz, e)
-                out.write(f"P {j + 3} -1 {pdg} {fmt(lx, ly, lz, le, m)} 1\n")
+                out.write(f"P {j + 3} -1 {pdg} {fmt(lx, ly, lz, le, m)} {more[1] if len(more) > 1 else 1}\n")
                 n_part[pdg] = n_part.get(pdg, 0) + 1
         out.write("HepMC::Asciiv3-END_EVENT_LISTING\n")
 
@@ -492,11 +509,12 @@ def main():
                      "mean_estar_GeV": float(np.mean(res_stats["estar"])),
                      "estar_pre_below_zero": int(np.sum(np.array(res_stats["estar_pre"]) < 0)),
                      "split_into_nucleons": res_stats["split"]} if res_stats["estar"] else None,
-        "struck_system": "not written (genDIS hadronic system is unhadronized)" if kind == "genDIS" else None,
+        "struck_system": None if kind != "genDIS" else "written as a string, for tools/hadronize" if args.struck_system
+                         else "not written (genDIS hadronic system is unhadronized)",
         "remnant_skipped_unbound": skipped_remnant,
         "deuteron_remnants_above_pn_threshold": d_above_pn,
         "particles_written_by_pdg": {str(p): n for p, n in sorted(n_part.items())},
-        "max_rest_frame_4momentum_imbalance_GeV": balance if kind == "genQE" and "mAm2" in names else None,
+        "max_rest_frame_4momentum_imbalance_GeV": balance if kind == "genDIS" or (kind == "genQE" and "mAm2" in names) else None,
     }
     if args.max_events is not None and len(idx) == args.max_events:
         info["note"] = "event count capped by --max-events: sigma_written_nb covers the written events only"

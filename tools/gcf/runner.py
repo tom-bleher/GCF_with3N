@@ -721,6 +721,8 @@ def eic_sim_args(eic, beams, lo, hi, seed, out, stage, attempts=None):
         args.append("--no-cuts")
     if eic["deexcite"] != "none":
         args += ["--deexcite", eic["deexcite"]]
+    if eic.get("hadronize"):
+        args.append("--hadronize")
     if not eic["beam_nucleon"]:
         args.append("--no-beam-nucleon")
     return args
@@ -960,6 +962,9 @@ def check_eic(cfg):
     if eic["deexcite"] == "geant4" and not os.access(REPO / "tools/deexcite/build/deexcite", os.X_OK):
         problems.append("[eic] deexcite: tools/deexcite is not built; inside eic-shell run cmake -S tools/deexcite "
                         "-B tools/deexcite/build && cmake --build tools/deexcite/build")
+    if eic["hadronize"] and not os.access(REPO / "tools/hadronize/build/hadronize", os.X_OK):
+        problems.append("[eic] hadronize: tools/hadronize is not built; inside eic-shell run cmake -S tools/hadronize "
+                        "-B tools/hadronize/build && cmake --build tools/hadronize/build")
     if eic["deexcite"] == "beagle":
         home = Path.home()
         beagle = {"BEAGLESYS": (home / "src/BeAGLE", "BeAGLE"), "FLUPRO": (home / "src/beagle-deps/fluka", "data/nuclear.bin"),

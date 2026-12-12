@@ -186,6 +186,11 @@ def _validate_eic(cfg):
     elif eic["deexcite"] not in sample.deexcite:
         raise ConfigError(f"[eic] deexcite: {eic['deexcite']} is not available for this sample "
                           f"(allowed: {', '.join(sample.deexcite)})")
+    if eic["hadronize"]:
+        if sample.generator != "genDIS":
+            raise ConfigError("[eic] hadronize is for the dis sample: the others have no struck system to hadronize")
+        if eic["deexcite"] == "beagle":
+            raise ConfigError("[eic] hadronize works with Geant4 de-excitation, not with beagle")
     cpus = os.cpu_count() or 1
     for key in ("sim_jobs", "sim_threads", "reco_jobs", "chunk_size"):
         if eic[key] < 1:

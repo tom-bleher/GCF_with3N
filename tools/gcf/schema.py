@@ -308,6 +308,7 @@ EIC_SAMPLES = {
     "3n_fsi": EicSample("3N SRC + GENIE hN FSI (genQE_3N_FSI)", "genQE_3N_FSI", deexcite=("none",), pass_fraction=0.08,
                         production={"C12": [[3, 5, 375000], [5, 12, 150000], [12, 25, 100000]]}),
     "dis": EicSample("Tagged DIS off an SRC pair (genDIS)", "genDIS", cuts=False, pass_fraction=0.4,
+                     ions=("C12", "d", "He4", "He3"),
                      production={"C12": [[3, 6, 56000], [6, 12, 22500], [12, 25, 15000]]}),
 }
 
@@ -348,6 +349,9 @@ EIC = [
         help="Evaporation nucleons, fragments and photons from the A-2 remnant, before the afterburner: Geant4 "
              "(tools/deexcite) or BeAGLE with FLUKA, as PRC 105, 034001. auto: Geant4 if the sample has a remnant. "
              "genQE_FSI samples: Geant4 only. 3N samples have no remnant."),
+    Opt("hadronize", "bool", None, False, label="Hadronize the struck nucleon",
+        help="Tagged DIS only: Pythia 8 string fragmentation (tools/hadronize). Off, the events have the electron, the "
+             "recoil and the remnant but no hadrons from the struck nucleon. Not with BeAGLE de-excitation."),
     Opt("sim_jobs", "int", None, 8, label="npsim jobs",
         help="Parallel npsim jobs; about 2.5 GB each single-threaded, 2.9 GB with threads."),
     Opt("sim_threads", "int", None, 1, label="Threads per npsim job",

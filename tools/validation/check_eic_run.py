@@ -45,6 +45,12 @@ def check(run):
         add("de-excitation conserves A, Z and momentum", dx["remnants"] > 0 and dx["A_or_Z_not_conserved"] == 0,
             f"{dx['remnants']} remnants, mean E* {1e3 * dx['mean_Estar_GeV']:.1f} MeV")
 
+    if meta.get("hadronization"):
+        h = meta["hadronization"]
+        add("hadronization conserves momentum", h["events"] == meta["converter"]["events_written"]
+            and h["max_4momentum_imbalance_rest_frame_GeV"] < 1e-4,
+            f"{h['events']} events, {h['mean_particles']:.1f} particles at a mean W of {h['W_GeV']['mean']:.1f} GeV")
+
     conv = meta["converter"]
     npz = run / "analysis_events.npz"
     if not npz.exists():
@@ -52,6 +58,9 @@ def check(run):
         return out
     d = np.load(npz)
     add("every event simulated", len(d["num"]) == conv["events_written"], f"{len(d['num'])} of {conv['events_written']}")
+    if meta.get("hadronization"):
+        made = round(meta["hadronization"]["mean_particles"] * meta["hadronization"]["events"])
+        add("every hadron simulated", abs(int(d["n_hadrons"].sum()) - made) <= 1e-4 * made, f"{int(d['n_hadrons'].sum())} of {made}")
     add("every event reconstructed", d["reco"].all(), f"{int(d['reco'].sum())} of {len(d['reco'])}")
     if not d["reco"].all():
         return out

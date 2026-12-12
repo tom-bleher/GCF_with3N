@@ -55,6 +55,10 @@
 #                         cmake -S tools/deexcite -B tools/deexcite/build && cmake --build tools/deexcite/build;
 #                         beagle uses tools/beagle_deexcite.py, BeAGLE with FLUKA as PRC 105, 034001 did
 #                         (needs BeAGLE built against FLUKA 4; see BEAGLESYS, FLUPRO, LHAPATH below)
+#   --hadronize           genDIS: hadronize the struck nucleon with Pythia 8 string fragmentation (tools/hadronize, built
+#                         by tools/build_eic.sh or inside eic-shell with cmake -S tools/hadronize -B
+#                         tools/hadronize/build && cmake --build tools/hadronize/build). Without it the event has the
+#                         electron, the recoil and the remnant only. Not with --deexcite beagle
 #   --genie-compound on|off
 #                         GENIE hN compound-nucleus / pre-equilibrium fate for genQE_FSI and genQE_3N_FSI
 #                         (default off: GENIE R-3_08_00 withdrew it as experimental, #156). Applied as a copy of
@@ -114,7 +118,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GCF=$(cd "$HERE/.." && pwd)
 
-BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 GCOMP=off BEAM_NUCLEON=1 UNWEIGHT="" B0_FULL=0
+BEAMS="" ION="" ATTEMPTS="" OUT="" Q2="3:25" SEED=1 MAXEV="" CHUNK=500 JOBS=64 STHREADS=1 RJOBS=40 RTHREADS=1 CUTS="--paper-cuts" STAGE=all GEN=genQE GEN_ARGS="" COMPRESS=505 DEEX=0 HAD=0 GCOMP=off BEAM_NUCLEON=1 UNWEIGHT="" B0_FULL=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --beams) BEAMS=$2; shift 2 ;;
@@ -138,6 +142,7 @@ while [[ $# -gt 0 ]]; do
     --deexcite) DEEX=geant4
                 if [[ ${2:-} == geant4 || ${2:-} == beagle ]]; then DEEX=$2; shift; fi
                 shift ;;
+    --hadronize) HAD=1; shift ;;
     --stage) STAGE=$2; shift 2 ;;
     --genie-compound) GCOMP=$2; shift 2 ;;
     --no-beam-nucleon) BEAM_NUCLEON=0; shift ;;
@@ -209,6 +214,12 @@ if [[ $DEEX != 0 ]]; then
     [[ -f $LHAPATH/cteq6ll.LHpdf ]] || die "--deexcite beagle: no LHAPDF 5 sets in LHAPATH=$LHAPATH"
   fi
 fi
+HAD_BIN=$GCF/tools/hadronize/build/hadronize
+if [[ $HAD == 1 ]]; then
+  [[ $GEN == genDIS ]] || die "--hadronize is for --generator genDIS: the other generators have no struck system to hadronize"
+  [[ $DEEX != beagle ]] || die "--hadronize works with --deexcite geant4, not with beagle"
+  [[ -x $HAD_BIN ]] || die "--hadronize: build tools/hadronize inside eic-shell first (see --help)"
+fi
 if [[ $STAGE == all || $STAGE == hepmc ]]; then
   [[ -e $OUT ]] && die "$OUT exists; use a new directory or --stage to continue a run"
   mkdir -p "$OUT"
@@ -255,7 +266,8 @@ if [[ $STAGE == all || $STAGE == hepmc || $STAGE == gen ]]; then
       CMD=("$GENQE_DIR/$GEN" "$Z" "$N" "$E_IRF" gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED") ;;
     genDIS)
       CMD=("$SUITE_DIR/genDIS/genDIS" "$Z" "$N" "$E_IRF" "$GCF/src/libraries/cross_sections/CTEQ/ct18nn.00.pds"
-           gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED") ;;
+           gen.root "$ATTEMPTS" -P ps.txt $ESTAR -S "$SEED")
+      [[ $HAD == 0 ]] || CONV_ARGS+=(--struck-system) ;;
     genQE_3N_FSI)
       # the rest-frame electron scatters by a fraction of a degree; the window scales as 1/E_IRF
       # (0.1-1.5 deg at 5x41 and 0.02-0.28 deg at 10x110 cover the Q2 = 3-25 GeV^2 phase space)
@@ -289,7 +301,7 @@ OUT="$OUT"
 cd "\$OUT"
 STAGE=$STAGE CHUNK=$CHUNK JOBS=$JOBS STHREADS=$STHREADS RJOBS=$RJOBS RTHREADS=$RTHREADS COMPRESS=$COMPRESS SEED=$SEED FIELDMAPS="$FIELDMAPS"
 EPIC_INSTALL="$EPIC_INSTALL" EPIC_CONFIG="$EPIC_CONFIG" FIELD="$FIELD" AB_PRESET="$AB_PRESET"
-EICRECON_INSTALL="${EICRECON_INSTALL:-}" DEEX=$DEEX DEEX_BIN="$DEEX_BIN" BEAM_NUCLEON=$BEAM_NUCLEON GCF="$GCF"
+EICRECON_INSTALL="${EICRECON_INSTALL:-}" DEEX=$DEEX DEEX_BIN="$DEEX_BIN" HAD=$HAD HAD_BIN="$HAD_BIN" BEAM_NUCLEON=$BEAM_NUCLEON GCF="$GCF"
 export BEAGLESYS="$BEAGLESYS" FLUPRO="$FLUPRO" LHAPATH="$LHAPATH"
 EOF
   cat >> container_stage.sh <<'EOF'
@@ -369,11 +381,16 @@ if [[ $STAGE == all || $STAGE == hepmc || $STAGE == sim ]]; then
   fi
   log "geometry: $EPIC_CONFIG with $(grep -o 'fields/beamline_[^"]*\.xml' geometry.xml)"
   AB_IN=gen.hepmc3
+  if [[ $HAD == 1 ]]; then  # the hadrons follow all other particles; de-excitation products come after them
+    "$HAD_BIN" gen.hepmc3 gen_had.hepmc3 --seed "$SEED" > hadronize.log 2>&1 || { log "hadronize failed (hadronize.log)"; exit 4; }
+    log "$(grep '^hadronize:' hadronize.log)"
+    AB_IN=gen_had.hepmc3
+  fi
   if [[ $DEEX != 0 ]]; then
     # de-excitation of the A-2 remnant (Geant4 or BeAGLE); its products follow all other particles,
     # so the analysis's role order (e', lead, recoil) is unchanged
     DEEX_ARGS=(); [[ $DEEX == beagle ]] && DEEX_ARGS=(--jobs $(( JOBS < 16 ? JOBS : 16 )))
-    "$DEEX_BIN" gen.hepmc3 gen_deex.hepmc3 --seed "$SEED" "${DEEX_ARGS[@]}" > deexcite.log 2>&1 || { log "deexcite ($DEEX) failed (deexcite.log)"; exit 4; }
+    "$DEEX_BIN" "$AB_IN" gen_deex.hepmc3 --seed "$SEED" "${DEEX_ARGS[@]}" > deexcite.log 2>&1 || { log "deexcite ($DEEX) failed (deexcite.log)"; exit 4; }
     log "$(grep '^deexcite:' deexcite.log)"
     AB_IN=gen_deex.hepmc3
   fi
@@ -495,6 +512,7 @@ run = {
     "q2_range_GeV2": [float(x) for x in (o / "ps.txt").read_text().split()[1:3]] if (o / "ps.txt").exists() else None,
     "gcf": (o / "gcf_version.txt").read_text().split() if (o / "gcf_version.txt").exists() else None,
     "converter": json.loads((o / "gen.hepmc3.json").read_text()) if (o / "gen.hepmc3.json").exists() else None,
+    "hadronization": json.loads((o / "gen_had.hepmc3.json").read_text()) if (o / "gen_had.hepmc3.json").exists() else None,
     "deexcitation": json.loads((o / "gen_deex.hepmc3.json").read_text()) if (o / "gen_deex.hepmc3.json").exists() else None,
     "genie": ({"hN_compound_nucleus": (o / "genie_override.txt").read_text().split("=", 1)[1].strip(),
                "override": str(o / "genie_xml" / "HNIntranuke2018.xml")} if (o / "genie_override.txt").exists() else None),

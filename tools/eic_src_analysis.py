@@ -106,8 +106,8 @@ def stations(z):
 def final_nucleons(gen_path, nums):
     """Per event: {role: (index among the primaries after the electron, final PDG)}, (-1, 0) when absent.
 
-    genQE trees: the converter writes e', lead, recoil, [remnant]. genDIS: e', recoil, [remnant] (the
-    struck system is not written). Particle-list trees (genQE_FSI, genQE_3N_FSI): the highest-momentum
+    genQE trees: the converter writes e', lead, recoil, [remnant]. genDIS: e', recoil, [remnant], and after
+    them the struck system's hadrons if run with --hadronize. Particle-list trees (genQE_FSI, genQE_3N_FSI): the highest-momentum
     nucleon descended from the generated lead (parentRole 0), recoil (1) or second recoil (2, 3N);
     none if the cascade absorbed it.
     """
@@ -250,7 +250,11 @@ def extract_file(sim_path):
         st = ak.to_numpy(s[mc[0]][k])
         prim = np.flatnonzero(st == 1)
         anc = ancestors(st, ak.to_numpy(s[mc[2]][k]), ak.to_numpy(s[mc[3]][k]), ak.to_numpy(s[mc[4]][k]))
-        row = {"num": num, "n_primaries": len(prim)}
+        # hadrons of genDIS's struck system (tools/hadronize): daughters of a string
+        pdg_all, pb, pe = (ak.to_numpy(s[mc[i]][k]) for i in (1, 2, 3))
+        par = ak.to_numpy(s[mc[4]][k])
+        hadron = np.array([bool(np.any(pdg_all[par[pb[j]:pe[j]]] == 92)) for j in prim], bool)
+        row = {"num": num, "n_primaries": len(prim), "n_hadrons": int(hadron.sum())}
         ev_roles = roles[num]
         pick = lambda pr_, j: pr_[1 + j] if 0 <= j and 1 + j < len(pr_) else -2  # noqa: E731
         idx = {role: pick(prim, j) for role, (j, _) in ev_roles.items()}
@@ -267,12 +271,11 @@ def extract_file(sim_path):
                 e += float(ce[anc[cp] == j].sum()) if len(cp) else 0.0
             row[f"{role}_zdc_edep"] = e
         if evap:
-            # primaries after e', lead and recoil are the de-excitation products (appended by tools/deexcite)
+            # primaries after e', lead and recoil, hadrons aside, are the de-excitation products (tools/deexcite)
             n_known = 1 + max((j for j, _ in ev_roles.values() if j >= 0), default=-1) + 1
-            pdg_all = ak.to_numpy(s["MCParticles/MCParticles.PDG"][k])
             mom = [ak.to_numpy(s[f"MCParticles/MCParticles.momentum.{c}"][k]) for c in "xyz"]
             ev = []
-            for j in prim[n_known:]:
+            for j in prim[n_known:][~hadron[n_known:]]:
                 hits = []
                 for c in TRACKERS:
                     z = ak.to_numpy(s[f"{c}/{c}.position.z"][k])[ak.to_numpy(s[f"_{c}_particle/_{c}_particle.index"][k]) == j]

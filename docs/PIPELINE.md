@@ -224,12 +224,19 @@ tools/validation/check_eic_run.py d_9x130    # did every event survive, with its
 
 The container has no GENIE, so the FSI, mean-field and 3N samples need the host.
 [`.github/workflows/eic-chain.yml`](../.github/workflows/eic-chain.yml) runs these
-steps on the nightly container for three beam settings, on pull requests that touch
+steps on the nightly container for three beam settings and for hadronized DIS, on pull requests that touch
 the chain and once a week, because the nightly changes under us.
 
 - **Samples** are the productions': SRC pairs (`genQE`), SRC pairs with GENIE
   FSI, the mean field, 3N SRC with and without FSI, tagged DIS. Each sets its
   generator, cuts and allowed remnant de-excitation.
+- **Hadrons in tagged DIS** (`hadronize = true`, `--hadronize`): genDIS gives the
+  struck nucleon and the photon as one four-momentum and the flavour of the struck
+  quark. `tools/hadronize` turns that into hadrons with Pythia 8 string fragmentation,
+  with the nucleon's charge, baryon number and four-momentum. Without it, EICrecon's
+  hadronic methods have nothing to work with, and recoil studies miss the protons and
+  neutrons that the struck nucleon leaves behind. There is no parton shower, no nucleon
+  resonances and no nuclear effect on the hadrons.
 - **Beam settings and targets** are what `run_eic_sim.sh` supports. The target must
   have the Z/A of the lattice, which fixes the rigidity:
 
