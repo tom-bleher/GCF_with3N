@@ -32,9 +32,12 @@ Supported inputs (detected from the tree):
     drops the residual nucleus from that list, so no remnant is written.
 
 The HepMC event number is the source tree entry, so simulated events can be
-joined back to the generator tree, and the event weight is the generator
-weight (nb per attempt). A JSON file next to the output records the source,
-beams, cuts, counts and the cross section of the written sample.
+joined back to the generator tree, and the event weight ("Default") is the
+generator weight (nb per attempt). Each event carries the cross section of the
+written sample in pb per nucleus (GenCrossSection) and the PDG code of the struck
+nucleon (attribute struck_nucleon_pdg, for tools/add_beam_nucleon.py); the run
+header names the generator, its version, seed, attempts and beams. A JSON file
+next to the output records the source, beams, cuts, counts and the cross section.
 """
 import argparse
 import json
@@ -153,6 +156,7 @@ def parse_args():
                     help="even out the weights before the costly simulation: keep about N of the passing events, each with "
                          "probability min(1, w / w_ref), at weight max(w, w_ref). w_ref is chosen for N and stored in the "
                          "JSON file. Cross sections are unchanged on average")
+    ap.add_argument("--generator", help="generator program, with any flags worth recording, for the run header")
     ap.add_argument("--first", type=int, default=0, help="first tree entry to consider")
     ap.add_argument("-n", "--max-events", type=int, help="write at most this many events")
     args = ap.parse_args()
@@ -258,9 +262,26 @@ def fmt(*x):
     return " ".join(f"{v:.10e}" for v in x)
 
 
+def hepmc_header(tools, attributes):
+    """HepMC3 ASCII header with the run information: the weight name, tools as (name, version, description), attributes."""
+    esc = lambda s: str(s).replace("\\", "\\\\").replace("\n", "\\|")  # noqa: E731  as WriterAscii::escape
+    lines = ["HepMC::Version 3.02.02", "HepMC::Asciiv3-START_EVENT_LISTING", "W Default"]
+    lines += ["T " + esc("\n".join(map(str, t))) for t in tools]
+    lines += [f"A {name} {esc(value)}" for name, value in attributes.items() if value is not None]
+    return "\n".join(lines) + "\n"
+
+
+def struck_nucleon(t, names, sl):
+    """PDG code of the nucleon the electron hit, per entry, or None for trees that do not store it."""
+    for b in ("lead_type", "N1_type"):  # 2N, mean field and genDIS; 3N
+        if b in names:
+            return t[b].array(library="np", entry_start=sl.start, entry_stop=sl.stop).astype(int)
+    return None
+
+
 def git_commit():
     try:
-        return subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "describe", "--always", "--dirty"],
+        return subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "describe", "--tags", "--always", "--dirty"],
                               capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -410,12 +431,26 @@ def main():
              "V -1 0 [1,2]\n")
 
     n_part = {}
+    struck, commit, program = struck_nucleon(t, names, sl), git_commit(), args.generator or kind
+    sigma_pb = err_pb = None
+    if attempts:
+        sigma_pb, err_pb = 1e3 * float(w[idx].sum()) / attempts, 1e3 * math.sqrt(float((w[idx] ** 2).sum())) / attempts
+    header = hepmc_header(
+        [("GCF_with3N", commit, f"Generalized Contact Formalism event generator, {program}"),
+         ("gcf2hepmc.py", commit, "target rest frame to head-on collider frame")],
+        {"gcf_program": program, "gcf_seed": seed, "gcf_attempts": f"{attempts:.0f}" if attempts else None,
+         "gcf_beams": args.beams, "gcf_ion": args.ion, "gcf_weight": "nb per attempt, per nucleus",
+         "gcf_cross_section": "of the written events, pb per nucleus",
+         "gcf_cuts": f"Q2 {args.q2_min}:{args.q2_max} GeV2, xB > {args.xb_min}"})
     with open(args.output, "w") as out:
-        out.write("HepMC::Version 3.02.02\nHepMC::Asciiv3-START_EVENT_LISTING\n")
+        out.write(header)
         for i, parts in zip(idx, events):
-            # particle attributes go in the event header, before the particles (HepMC3 ReaderAscii): the residual
-            # nucleus' E* for tools/deexcite (#210)
-            attrs = "".join(f"A {j + 3} estar {p[6]:.10e}\n" for j, p in enumerate(parts) if len(p) > 6 and p[6] is not None)
+            # attributes go in the event header, before the particles (HepMC3 ReaderAscii); object 0 is the event
+            attrs = f"A 0 GenCrossSection {sigma_pb:.8e} {err_pb:.8e} {len(idx)} {attempts:.0f}\n" if attempts else ""
+            if struck is not None:
+                attrs += f"A 0 struck_nucleon_pdg {struck[i]}\n"
+            # the residual nucleus' E* for tools/deexcite (#210)
+            attrs += "".join(f"A {j + 3} estar {p[6]:.10e}\n" for j, p in enumerate(parts) if len(p) > 6 and p[6] is not None)
             out.write(f"E {i + sl.start} 1 {len(parts) + 2}\nU GEV MM\nW {w[i]:.10e}\n{attrs}{beams}")
             for j, (pdg, px, py, pz, e, m, *_) in enumerate(parts):
                 lx, ly, lz, le = frame(px, py, pz, e)
@@ -429,7 +464,8 @@ def main():
         "input_kind": kind,
         "output": str(Path(args.output).resolve()),
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "gcf_commit": git_commit(),
+        "gcf_commit": commit,
+        "generator": program,
         "generator_seed": seed,
         "beams": {"electron_GeV": e_beam, "ion": args.ion, "ion_pdg": pdg_ion,
                   "ion_momentum_per_nucleon_GeV": p_nucleon, "ion_momentum_GeV": ibz,
@@ -445,6 +481,7 @@ def main():
         "attempts": attempts,
         "sum_weight_written": float(w[idx].sum()),
         "sigma_written_nb": float(w[idx].sum() / attempts) if attempts else None,
+        "sum_weight2_written": float((w[idx] ** 2).sum()),
         "remnant": ("residual nucleus after GENIE's cascade: (Z, A) and momentum from conservation, E* = pre-cascade E* "
                     f"+ (E_F - T_h) per extra hole, k_F = {K_F_GENIE} GeV/c; E* in the HepMC attribute 'estar' (#210)"
                     if res_stats["estar"] else

@@ -60,14 +60,16 @@
 #                         (default off: GENIE R-3_08_00 withdrew it as experimental, #156). Applied as a copy of
 #                         the hN override in OUT/genie_xml placed first on GXMLPATH, so the repository default
 #                         (which the CLAS paper production uses) is untouched; recorded in run.json
-#   --no-beam-nucleon     do not add the per-nucleon beam proton after abconv (tools/add_beam_nucleon.py, #158).
+#   --no-beam-nucleon     do not add the nucleon beam particle after abconv (tools/add_beam_nucleon.py, #158): the
+#                         struck nucleon's species, with the nucleus momentum / A.
 #                         With it EICrecon's beam-dependent outputs (InclusiveKinematics*, HadronicFinalState) are
 #                         filled; the Roman Pot / OMD matrix reconstruction is not valid for ion beams either way
 #   --no-cuts             convert all events instead of Q2 > 3, xB > 1.2
 #   --compress N          ROOT compression of sim/reco output (default 505 = ZSTD level 5, about a
 #                         third smaller than npsim/EICrecon's ZLIB 1; 0 keeps their output as is)
-#   --stage all|gen|sim|reco|resume|record
-#                         run one stage only (default all). resume finishes an interrupted run: it
+#   --stage all|hepmc|gen|sim|reco|resume|record
+#                         run one stage only (default all). hepmc is everything before npsim, in a new directory: it
+#                         ends with ab.hepmc, for tools/campaign_files.py. resume finishes an interrupted run: it
 #                         keeps the split chunks and runs npsim and eicrecon only for the chunks
 #                         that have not succeeded yet. record rewrites run.json.
 #
@@ -146,7 +148,7 @@ done
 die() { echo "run_eic_sim: $*" >&2; exit 2; }
 [[ $GCOMP == on || $GCOMP == off ]] || die "--genie-compound must be on or off"
 [[ -n $BEAMS && -n $ION && -n $OUT ]] || die "--beams, --ion and --out are required (see --help)"
-[[ $STAGE == all || $STAGE == gen ]] && [[ -z $ATTEMPTS ]] && die "--attempts is required"
+[[ $STAGE == all || $STAGE == hepmc || $STAGE == gen ]] && [[ -z $ATTEMPTS ]] && die "--attempts is required"
 [[ $Q2 =~ ^[0-9.]+:[0-9.]+$ ]] && awk -F: '{exit !($1 >= 0 && $2 > $1)}' <<< "$Q2" || die "--q2 must be MIN:MAX with 0 <= MIN < MAX"
 case "$ION" in C12) Z=6 N=6 ;; d) Z=1 N=1 ;; He4) Z=2 N=2 ;; He3) Z=2 N=1 ;; *) die "--ion must be C12, d, He4 or He3" ;; esac
 [[ $BEAMS == 9x166 && $ION != He3 ]] && die "--beams 9x166 is the 3He lattice (Z/A = 2/3): use --ion He3"
@@ -170,7 +172,7 @@ if [[ -f /etc/jug_info ]]; then  # started inside eic-shell
   GENQE_DIR=$GCF_EIC_BUILD/genQE_FSI SUITE_DIR=$GCF_EIC_BUILD/suite/programs
   [[ $GEN != genQE_FSI && $GEN != genQE_3N_FSI ]] || die "$GEN needs GENIE, which the container does not have: start this on the host"
   [[ $DEEX != beagle ]] || die "--deexcite beagle: start this on the host"
-  [[ ! ( $STAGE == all || $STAGE == gen ) || -x $GENQE_DIR/genQE ]] || die "no $GENQE_DIR/genQE: run tools/build_eic.sh first"
+  [[ ! ( $STAGE == all || $STAGE == hepmc || $STAGE == gen ) || -x $GENQE_DIR/genQE ]] || die "no $GENQE_DIR/genQE: run tools/build_eic.sh first"
   if [[ -z ${FIELDMAPS:-} && ! -d $HOME/eic/fieldmaps ]]; then FIELDMAPS=$EPIC_INSTALL/share/epic/fieldmaps; fi
 else
   IN_CONTAINER=0
@@ -207,7 +209,7 @@ if [[ $DEEX != 0 ]]; then
     [[ -f $LHAPATH/cteq6ll.LHpdf ]] || die "--deexcite beagle: no LHAPDF 5 sets in LHAPATH=$LHAPATH"
   fi
 fi
-if [[ $STAGE == all ]]; then
+if [[ $STAGE == all || $STAGE == hepmc ]]; then
   [[ -e $OUT ]] && die "$OUT exists; use a new directory or --stage to continue a run"
   mkdir -p "$OUT"
 else
@@ -218,7 +220,7 @@ cd "$OUT"
 log() { echo "[$(date +%T)] $*" | tee -a run.log; }
 
 # ---------------------------------------------------------------- generation (host)
-if [[ $STAGE == all || $STAGE == gen ]]; then
+if [[ $STAGE == all || $STAGE == hepmc || $STAGE == gen ]]; then
   if [[ $IN_CONTAINER == 0 ]]; then
     set +u  # thisroot.sh reads unset variables
     # shellcheck disable=SC1091
@@ -269,7 +271,7 @@ if [[ $STAGE == all || $STAGE == gen ]]; then
   printf '%s\n' "${CMD[*]:1} $GEN_ARGS" | sed "s#$GCF/##g" > generator.txt
   printf '%s\n' "$GEN $ESTAR $GEN_ARGS" > generator_short.txt
   # shellcheck disable=SC2086
-  "$GCF/tools/gcf2hepmc.py" gen.root gen.hepmc3 --beams "$BEAMS" --ion "$ION" $CUTS "${CONV_ARGS[@]}" ${UNWEIGHT:+--unweight $UNWEIGHT} ${MAXEV:+-n $MAXEV} | tee -a run.log
+  "$GCF/tools/gcf2hepmc.py" gen.root gen.hepmc3 --beams "$BEAMS" --ion "$ION" --generator "$(tr -s ' ' < generator_short.txt | sed 's/ $//')" $CUTS "${CONV_ARGS[@]}" ${UNWEIGHT:+--unweight $UNWEIGHT} ${MAXEV:+-n $MAXEV} | tee -a run.log
   # the vendored GENIE tree is rebuilt in place, so judge cleanliness on everything else
   { git -C "$GCF" rev-parse HEAD
     echo "modified_outside_genie=$(git -C "$GCF" status --porcelain -- . ':!src/programs/genQE_FSI/Generator-R-3_06_02' | wc -l)"
@@ -277,7 +279,7 @@ if [[ $STAGE == all || $STAGE == gen ]]; then
 fi
 
 # ---------------------------------------------------------------- simulation and reconstruction (eic-shell)
-case $STAGE in all|gen|sim|reco|resume|record) ;; *) die "--stage must be all, gen, sim, reco, resume or record" ;; esac
+case $STAGE in all|hepmc|gen|sim|reco|resume|record) ;; *) die "--stage must be all, hepmc, gen, sim, reco, resume or record" ;; esac
 if [[ $STAGE != gen && $STAGE != record ]]; then
   cat > container_stage.sh <<EOF
 #!/bin/bash
@@ -358,7 +360,7 @@ reco() {
   land "$out" "../reco_$1.edm4eic.root"
 }
 
-if [[ $STAGE == all || $STAGE == sim ]]; then
+if [[ $STAGE == all || $STAGE == hepmc || $STAGE == sim ]]; then
   cp "$DETECTOR_PATH/$EPIC_CONFIG.xml" geometry.xml
   if [[ -n $FIELD ]]; then
     n=$(grep -c 'fields/beamline_[^"]*\.xml' geometry.xml)
@@ -379,11 +381,13 @@ if [[ $STAGE == all || $STAGE == sim ]]; then
   if abconv --help 2>&1 | grep -q -- '--seed'; then AB_SEED=(--seed "$SEED"); echo "$SEED" > abconv_seed.txt; else echo fixed > abconv_seed.txt; fi
   abconv -p "$AB_PRESET" -f hepmc3 --plot-off "${AB_SEED[@]}" -o ab "$AB_IN" > abconv.log 2>&1 || { log "abconv failed"; exit 4; }
   log "abconv $AB_PRESET: $(grep -c '^E ' ab.hepmc) events"
-  if [[ $BEAM_NUCLEON == 1 ]]; then  # the per-nucleon beam proton EICrecon needs (#158); abconv takes two beams only
+  if [[ $BEAM_NUCLEON == 1 ]]; then  # the nucleon beam particle EICrecon needs (#158); abconv takes two beams only
     python3 "$GCF/tools/add_beam_nucleon.py" ab.hepmc ab_nucleon.hepmc > add_beam_nucleon.log 2>&1 \
       && mv ab_nucleon.hepmc ab.hepmc || { log "add_beam_nucleon failed (add_beam_nucleon.log)"; exit 4; }
     log "$(tail -1 add_beam_nucleon.log)"
   fi
+fi
+if [[ $STAGE == all || $STAGE == sim ]]; then
   rm -f chunk_*.hepmc
   awk -v per="$CHUNK" '
     /^HepMC::Asciiv3-END/ { next }
@@ -502,7 +506,7 @@ run = {
     "abconv_preset": preset,
     "abconv_seed": ((lambda s: int(s) if s.isdigit() else s)((o / "abconv_seed.txt").read_text().strip())
                     if (o / "abconv_seed.txt").exists() else None),
-    "beam_nucleon": ((o / "add_beam_nucleon.log").exists() and "status-4 active-nucleon proton added after abconv (#158); "
+    "beam_nucleon": ((o / "add_beam_nucleon.log").exists() and "status-4 active nucleon (the struck nucleon's species) added after abconv (#158); "
                      "Roman Pot / OMD matrix reconstruction not valid for ion beams") or None,
     "container_image": image,
     "container": info,

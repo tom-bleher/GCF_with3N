@@ -1,5 +1,6 @@
 # A few events through the whole ePIC chain on the eic-shell container, at each light-ion setting:
-# build the generators, generate, convert, afterburn, npsim, eicrecon, extract, check (tools/validation/check_eic_run.py).
+# build the generators, generate, convert, afterburn, npsim, eicrecon, extract, check (tools/validation/check_eic_run.py),
+# and package the events as campaign input (tools/campaign_files.py, which reads its files back).
 # The container is a nightly that changes under us, hence also the weekly run.
 name: ePIC chain
 
@@ -67,7 +68,7 @@ jobs:
           platform-release: eic_xl:${{ env.release }}
           # two chunks, so that a chunk boundary is covered
           run: |
-            tools/run_eic_sim.sh ${{ matrix.args }} --attempts 20000 --max-events 10 --chunk-size 5 \
+            tools/run_eic_sim.sh ${{ matrix.args }} --attempts 20000 --unweight 10 --chunk-size 5 \
               --jobs 2 --reco-jobs 2 --out ci_${{ matrix.name }}
       - name: Extract and check
         uses: eic/run-cvmfs-osg-eic-shell@v1.6.0
@@ -76,6 +77,11 @@ jobs:
           run: |
             tools/eic_src_analysis.py extract ci_${{ matrix.name }} || true
             tools/validation/check_eic_run.py ci_${{ matrix.name }} --markdown summary.md
+      - name: Package as campaign input
+        uses: eic/run-cvmfs-osg-eic-shell@v1.6.0
+        with:
+          platform-release: eic_xl:${{ env.release }}
+          run: tools/campaign_files.py ci_${{ matrix.name }} --dev --out campaign
       - name: Summary
         if: always()
         run: |
@@ -93,4 +99,5 @@ jobs:
             ci_*/analysis_events.npz
             ci_*/gen.hepmc3
             ci_*/reco_*.edm4eic.root
+            campaign/**
           if-no-files-found: warn
