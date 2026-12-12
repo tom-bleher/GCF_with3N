@@ -187,8 +187,11 @@ def extract_file(sim_path):
         br += [f"{c}/{c}.position.z", f"_{c}_particle/_{c}_particle.index"]
     for c in ZDC_HITS:
         br += [f"{c}Contributions/{c}Contributions.energy", f"_{c}Contributions_particle/_{c}Contributions_particle.index"]
-    evap = (sim_path.parent / "gen_deex.hepmc3.json").exists()
-    if evap:  # Geant4 de-excitation products of the A-2 remnant (run_eic_sim.sh --deexcite)
+    # Geant4 de-excitation products of the A-2 remnant (run_eic_sim.sh --deexcite); 3He has no remnant to de-excite, only
+    # a spectator nucleon, which must not count as one
+    deex = sim_path.parent / "gen_deex.hepmc3.json"
+    evap = deex.exists() and json.loads(deex.read_text()).get("remnants", 1) > 0
+    if evap:
         br += [f"MCParticles/MCParticles.momentum.{c}" for c in "xyz"]
     s = uproot.open(sim_path)["events"].arrays(br, library="ak")
     roles = final_nucleons(sim_path.parent / "gen.root",
