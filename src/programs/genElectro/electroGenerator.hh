@@ -13,7 +13,7 @@ class electroGenerator: public gcfGenerator
  public:
   electroGenerator(double E, gcfNucleus * thisInfo, photoCrossSection * thisCS, TRandom3 * thisRand);
   ~electroGenerator();
-  void generate_event(double &weight, int &meson_type, int &baryon_type, int &rec_type, TLorentzVector& vk_target, TLorentzVector &vMeson_target, TLorentzVector &vBaryon_target, TLorentzVector &vRec_target, TLorentzVector &vAm2_target, double &r);
+  void generate_event(double &weight, int &meson_type, int &baryon_type, int &lead_type, int &rec_type, TLorentzVector& vk_target, TLorentzVector &vMeson_target, TLorentzVector &vBaryon_target, TLorentzVector &vRec_target, TLorentzVector &vAm2_target, double &r);
   
  private:
   double photon_flux(double nu, double QSq);

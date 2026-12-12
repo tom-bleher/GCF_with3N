@@ -27,6 +27,11 @@ Supported inputs (detected from the tree):
   * genDIS, tree genT with pHadron: tagged DIS off an SRC pair. The electron, the recoil and the A-2
     remnant are written. The struck system is a single unhadronized four-vector: it is left out, or with
     --struck-system written as a status 3 string for tools/hadronize.
+  * genElectro, tree genT with pMeson: J/psi electroproduction off an SRC pair. The electron, the outgoing
+    nucleon, the recoil and the A-2 remnant, and the J/psi (status 2) with its decay to a lepton pair
+    (--jpsi-decay), whose branching ratio is in the event weight. The decay angle in the s-channel helicity
+    frame follows the longitudinal fraction r04_00 = eps R / (1 + eps R) the generator stores, assuming
+    helicity conservation; the azimuthal modulations are left out, as is photon radiation off the leptons.
   * genQE_FSI and genQE_3N_FSI, tree genT with the part_* list, and
     SRC_analysis_2N, tree events: the scattered electron plus the final-state
     particle list (post-FSI, or the unscattered nucleons with FSI off). GENIE
@@ -55,6 +60,10 @@ M_E = 0.51099895e-3
 M_P = 0.93827208816
 M_N = 0.93956542052
 M_N_GCF = 0.93892  # nucleon mass the GCF generators put on shell (particleMasses.hh)
+M_MU = 0.1056583755
+M_JPSI = 3.096916  # as in particleMasses.hh
+JPSI_BR = {"ee": ((11, M_E, 0.05971),), "mumu": ((13, M_MU, 0.05961),)}  # PDG 2024
+JPSI_BR["ll"] = JPSI_BR["ee"] + JPSI_BR["mumu"]
 STRING = 92  # PDG code of a string, for genDIS's struck system
 M_U = 0.9314941024  # atomic mass unit [GeV], as in nuclearMasses.hh
 
@@ -161,6 +170,8 @@ def parse_args():
     ap.add_argument("--struck-system", action="store_true",
                     help="genDIS: write the struck system as a status 3 particle (PDG 92) with the attribute struck_quark, "
                          "the input of tools/hadronize")
+    ap.add_argument("--jpsi-decay", choices=sorted(JPSI_BR), default="ll",
+                    help="genElectro: decay of the J/psi: ee, mumu, or ll for both (default)")
     ap.add_argument("--generator", help="generator program, with any flags worth recording, for the run header")
     ap.add_argument("--first", type=int, default=0, help="first tree entry to consider")
     ap.add_argument("-n", "--max-events", type=int, help="write at most this many events")
@@ -203,6 +214,10 @@ def read_tree(path):
         kind = "particles"
     elif {"pHadron", "pRec", "pe"} <= names:
         kind = "genDIS"
+    elif {"pMeson", "pBaryon", "pRec", "pe"} <= names:
+        kind = "genElectro"
+        if not {"q", "lead_type", "mAm2"} <= names:
+            sys.exit(f"{path}: written by an older genElectro, without q, lead_type and mAm2: rebuild and regenerate")
     elif {"pLead", "pRec", "pe"} <= names:
         kind = "genQE"
     else:
@@ -263,6 +278,33 @@ def remnant_species(z, a, lead, rec):
     return None, (z2, a2)
 
 
+def decay_jpsi(p_jpsi, p_baryon, r04, channels, rng):
+    """Lepton pair of a J/psi as [(pdg, px, py, pz, E, m)], in the frame of the given three-momenta.
+
+    The polar angle is that of the positive lepton to the J/psi direction in the photon-nucleon rest frame, i.e.
+    opposite to the baryon in the J/psi rest frame: W(cos) = 3/8 [1 + r04 + (1 - 3 r04) cos^2]."""
+    br = np.array([c[2] for c in channels])
+    pdg, m, _ = channels[rng.choice(len(channels), p=br / br.sum())]
+    while True:
+        c = 2 * rng.random() - 1
+        if rng.random() * max(1 + r04, 2 - 2 * r04) < 1 + r04 + (1 - 3 * r04) * c * c:
+            break
+    phi = 2 * math.pi * rng.random()
+    e_v = math.sqrt(M_JPSI**2 + p_jpsi @ p_jpsi)
+    boost = lambda p, e, s: p + p_jpsi * ((p @ p_jpsi) / (M_JPSI * (e_v + M_JPSI)) + s * e / M_JPSI)  # noqa: E731
+    z = -boost(p_baryon, math.sqrt(M_N_GCF**2 + p_baryon @ p_baryon), -1)
+    z /= np.linalg.norm(z)
+    x = np.cross(z, [1.0, 0.0, 0.0] if abs(z[0]) < 0.9 else [0.0, 1.0, 0.0])
+    x /= np.linalg.norm(x)
+    k = math.sqrt(M_JPSI**2 / 4 - m * m)
+    d = k * (math.sqrt(1 - c * c) * (math.cos(phi) * x + math.sin(phi) * np.cross(z, x)) + c * z)
+    out = []
+    for s, p in ((-1, d), (1, -d)):  # the positive lepton has the negative PDG code
+        p = boost(p, M_JPSI / 2, 1)
+        out.append((s * pdg, *p, math.sqrt(m * m + p @ p), m))
+    return out
+
+
 def fmt(*x):
     return " ".join(f"{v:.10e}" for v in x)
 
@@ -313,6 +355,8 @@ def main():
                  f"{frame.e_irf:.4f} GeV (gamma = {frame.g:.4f})")
 
     w = t["weight"].array(library="np", entry_start=sl.start, entry_stop=sl.stop)
+    if kind == "genElectro":
+        w = w * sum(c[2] for c in JPSI_BR[args.jpsi_decay])
     q2, xb = kinematics(k, e_run)
     sel = w > 0
     if args.q2_min is not None:
@@ -335,7 +379,8 @@ def main():
                     "max_over_w_ref": float(ws.max() / hi), "n_eff": float(ws.sum() ** 2 / (ws**2).sum())}
     idx = np.flatnonzero(sel)[: args.max_events]
 
-    # Final-state particles per selected entry, as (pdg, px, py, pz, E, m[, attributes or None[, status]]) in the rest frame.
+    # Final-state particles per selected entry, as (pdg, px, py, pz, E, m[, attributes or None[, status[, id of the decayed
+    # parent]]]) in the rest frame; the particle ids count from 3, after the beams.
     events = []
     balance = 0.0
     skipped_remnant = {}
@@ -410,6 +455,38 @@ def main():
         if args.struck_system and balance > 1e-6 * e_run:
             sys.exit(f"{args.input}: the struck system violates four-momentum conservation by up to {balance:.3g} GeV "
                      "(genDIS before #88): rebuild and regenerate")
+    elif kind == "genElectro":
+        a = {b: t[b].array(library="np", entry_start=sl.start, entry_stop=sl.stop)
+             for b in ("pMeson", "pBaryon", "pRec", "pAm2", "mAm2", "meson_type", "baryon_type", "lead_type", "rec_type", "r")}
+        if np.any(a["meson_type"] != 443):
+            sys.exit(f"{args.input}: only J/psi events can be converted")
+        if np.any(a["baryon_type"] != a["lead_type"]):
+            sys.exit(f"{args.input}: the outgoing nucleon differs from the struck one (genElectro before #96): rebuild "
+                     "and regenerate")
+        z, a_num, m_a = IONS[args.ion]
+        rng = np.random.default_rng((seed or 0) * 1000 + 443)
+        for i in idx:
+            pv, pb, pr, p2, m2 = a["pMeson"][i], a["pBaryon"][i], a["pRec"][i], a["pAm2"][i], float(a["mAm2"][i])
+            ev = math.sqrt(M_JPSI**2 + pv @ pv)
+            d = np.append(k[i, :3] + pv + pb + pr + p2 - [0.0, 0.0, e_run],
+                          k[i, 3] + ev + math.sqrt(M_N_GCF**2 + pb @ pb) + math.sqrt(M_N_GCF**2 + pr @ pr)
+                          + math.sqrt(m2 * m2 + p2 @ p2) - e_run - m_a)
+            balance = max(balance, float(np.max(np.abs(d))))
+            parts = [(11, *k[i, :3], math.hypot(np.linalg.norm(k[i, :3]), M_E), M_E)]
+            for pdg, p in ((int(a["baryon_type"][i]), pb), (int(a["rec_type"][i]), pr)):
+                m = PDG_MASS[pdg]
+                parts.append((pdg, *p, math.sqrt(m * m + p @ p), m))
+            if not args.no_remnant:
+                pdg, (z2, a2) = remnant_species(z, a_num, int(a["lead_type"][i]), int(a["rec_type"][i]))
+                if pdg is not None:
+                    m = PDG_MASS.get(pdg, m2)
+                    d_above_pn += (z2, a2) == (1, 2) and m > M_P + M_N
+                    parts.append((pdg, *p2, math.sqrt(m * m + p2 @ p2), m))
+                elif a2 > 0:
+                    skipped_remnant[f"Z={z2},A={a2}"] = skipped_remnant.get(f"Z={z2},A={a2}", 0) + 1
+            parts.append((443, *pv, ev, M_JPSI, None, 2))
+            parts += [(*lep, None, 1, len(parts) + 2) for lep in decay_jpsi(pv, pb, float(a["r"][i]), JPSI_BR[args.jpsi_decay], rng)]
+            events.append(parts)
     else:
         b = {n: t[n].array(library="np", entry_start=sl.start, entry_stop=sl.stop)
              for n in ("part_pdg", "part_px", "part_py", "part_pz", "part_E")}
@@ -468,10 +545,12 @@ def main():
             # the residual nucleus' E* for tools/deexcite (#210), the struck quark for tools/hadronize
             attrs += "".join(f"A {j + 3} {name} {value}\n" for j, p in enumerate(parts) if len(p) > 6 and p[6]
                              for name, value in p[6].items())
-            out.write(f"E {i + sl.start} 1 {len(parts) + 2}\nU GEV MM\nW {w[i]:.10e}\n{attrs}{beams}")
-            for j, (pdg, px, py, pz, e, m, *more) in enumerate(parts):  # more: attributes, status
+            n_vtx = 1 + len({p[8] for p in parts if len(p) > 8})
+            out.write(f"E {i + sl.start} {n_vtx} {len(parts) + 2}\nU GEV MM\nW {w[i]:.10e}\n{attrs}{beams}")
+            for j, (pdg, px, py, pz, e, m, *more) in enumerate(parts):  # more: attributes, status, parent
                 lx, ly, lz, le = frame(px, py, pz, e)
-                out.write(f"P {j + 3} -1 {pdg} {fmt(lx, ly, lz, le, m)} {more[1] if len(more) > 1 else 1}\n")
+                out.write(f"P {j + 3} {more[2] if len(more) > 2 else -1} {pdg} {fmt(lx, ly, lz, le, m)} "
+                          f"{more[1] if len(more) > 1 else 1}\n")
                 n_part[pdg] = n_part.get(pdg, 0) + 1
         out.write("HepMC::Asciiv3-END_EVENT_LISTING\n")
 
@@ -511,10 +590,12 @@ def main():
                      "split_into_nucleons": res_stats["split"]} if res_stats["estar"] else None,
         "struck_system": None if kind != "genDIS" else "written as a string, for tools/hadronize" if args.struck_system
                          else "not written (genDIS hadronic system is unhadronized)",
+        "jpsi_decay": {"channels": args.jpsi_decay, "branching_ratio_in_weight": sum(c[2] for c in JPSI_BR[args.jpsi_decay])}
+                      if kind == "genElectro" else None,
         "remnant_skipped_unbound": skipped_remnant,
         "deuteron_remnants_above_pn_threshold": d_above_pn,
         "particles_written_by_pdg": {str(p): n for p, n in sorted(n_part.items())},
-        "max_rest_frame_4momentum_imbalance_GeV": balance if kind == "genDIS" or (kind == "genQE" and "mAm2" in names) else None,
+        "max_rest_frame_4momentum_imbalance_GeV": balance if kind in ("genDIS", "genElectro") or (kind == "genQE" and "mAm2" in names) else None,
     }
     if args.max_events is not None and len(idx) == args.max_events:
         info["note"] = "event count capped by --max-events: sigma_written_nb covers the written events only"

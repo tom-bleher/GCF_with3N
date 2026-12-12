@@ -224,7 +224,7 @@ tools/validation/check_eic_run.py d_9x130    # did every event survive, with its
 
 The container has no GENIE, so the FSI, mean-field and 3N samples need the host.
 [`.github/workflows/eic-chain.yml`](../.github/workflows/eic-chain.yml) runs these
-steps on the nightly container for three beam settings and for hadronized DIS, on pull requests that touch
+steps on the nightly container for three beam settings, for hadronized DIS and for J/ψ, on pull requests that touch
 the chain and once a week, because the nightly changes under us.
 
 - **Samples** are the productions': SRC pairs (`genQE`), SRC pairs with GENIE
@@ -237,6 +237,19 @@ the chain and once a week, because the nightly changes under us.
   hadronic methods have nothing to work with, and recoil studies miss the protons and
   neutrons that the struck nucleon leaves behind. There is no parton shower, no nucleon
   resonances and no nuclear effect on the hadrons.
+- **J/ψ electroproduction** off SRC pairs (`genElectro`) is in `run_eic_sim.sh` only, not in
+  the config:
+
+  ```bash
+  tools/run_eic_sim.sh --beams 9x166 --ion He3 --generator genElectro --no-cuts --q2 1:10 --nu 8:100 \
+      --attempts 10000000 --unweight 1000 --out runs/jpsi
+  ```
+
+  The J/ψ decays to e⁺e⁻ or μ⁺μ⁻ (`--jpsi-decay`), with the branching ratio in the
+  weight and the polar angle of s-channel helicity conservation. The generator picks the
+  J/ψ direction uniformly while the cross section falls steeply with t, so 100k attempts
+  are worth only about 30 events: use millions and `--unweight`.
+  `eic_src_analysis.py extract` adds the reconstructed dilepton mass (`mll_reco`).
 - **Beam settings and targets** are what `run_eic_sim.sh` supports. The target must
   have the Z/A of the lattice, which fixes the rigidity:
 

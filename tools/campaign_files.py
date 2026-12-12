@@ -27,10 +27,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SYSTEMS = {"d": ("eH2", 2), "He3": ("eHe3", 3), "He4": ("eHe4", 4), "C12": ("eC12", 12)}  # as BeAGLE's campaign datasets
+JPSI = {"ee": "e+ e-", "mumu": "mu+ mu-", "ll": "e+ e- or mu+ mu-"}
 CONTENT = {  # final state in the order it is written, for the README
     "genQE": "scattered electron, leading (struck) nucleon, recoil nucleon, A-2 remnant if bound",
     "genQE_FSI": "scattered electron, nucleons and pions after GENIE's cascade, residual nucleus",
     "genQE_3N_FSI": "scattered electron, then the nucleons (after GENIE's cascade without -n); the A-3 remnant is not written",
+    "genElectro": "scattered electron, outgoing (struck) nucleon, recoil nucleon, A-2 remnant if bound, and the positive "
+                  "and negative lepton of the J/psi, which has status 2",
     "genDIS": "scattered electron, recoil nucleon, A-2 remnant if bound",
 }
 
@@ -110,7 +113,7 @@ def process_of(generator):
     fsi = "" if "-n" in flags or not prog.endswith("_FSI") else "-FSI"
     if prog == "genQE" or prog == "genQE_FSI":
         return ("MF-QE" if "-F" in flags else "SRC-QE") + fsi
-    return {"genQE_3N_FSI": "3N-QE" + fsi, "genDIS": "SRC-DIS"}[prog]
+    return {"genQE_3N_FSI": "3N-QE" + fsi, "genDIS": "SRC-DIS", "genElectro": "SRC-JPSI"}[prog]
 
 
 def read_run(d):
@@ -130,6 +133,7 @@ def read_run(d):
     same = {"generator": r["generator"], "beams": r["beams"], "ion": r["ion"], "q2": r["q2_range_GeV2"], "cuts": c["cuts"],
             "deexcitation": bool(r["deexcitation"]),
             "hadronization": {k: r["hadronization"][k] for k in ("pythia", "mean_kT2_GeV2")} if r.get("hadronization") else None, "genie": (r["genie"] or {}).get("hN_compound_nucleus"),
+            "phase_space": (r.get("phase_space") or [])[1:], "jpsi_decay": c.get("jpsi_decay"),
             "abconv_preset": r["abconv_preset"], "afterburner": soft.get("container_afterburner"),
             "geant4": soft.get("geant4") if r["deexcitation"] else None, "commit": commit}
     command = re.sub(r"(^| )\S*/(gen\w+) ", r"\1\2 ", " " + r["generator"][0] + " " + (r["generator_command"] or "")).split()
@@ -189,8 +193,12 @@ def readme(process, tag, datasets, commit):
             "## Steps", "",
             f"1. Generation in the rest frame of the nucleus with `{prog}`, uniformly in Q2 within its range, "
             + (f"keeping xB > {cuts['xb_min']}." if cuts["xb_min"] is not None else
+               f"with {', '.join(s['phase_space'])} GeV (photon energy)." if s["phase_space"] else
                "with genDIS's own limits 0.3 < xB < 0.7 and W > 2 GeV." if prog == "genDIS" else "without an xB cut."),
             "2. `tools/gcf2hepmc.py`: boost to the head-on collider frame"
+            + (f"; decay of the J/psi to {JPSI[s['jpsi_decay']['channels']]} with its polar angle from s-channel helicity conservation, and "
+               f"the branching ratio {s['jpsi_decay']['branching_ratio_in_weight']:.4f} in the weights and the cross section"
+               if s["jpsi_decay"] else "")
             + ("; events kept with probability min(1, w / w_ref) at weight max(w, w_ref), which evens out the weights "
                "without changing cross sections." if d0["runs"][0]["unweight"] else "."),
             "3. " + (f"Hadronization of the struck nucleon with Pythia {s['hadronization']['pythia']} string fragmentation "
@@ -203,8 +211,8 @@ def readme(process, tag, datasets, commit):
             "5. `tools/add_beam_nucleon.py`: the nucleon beam particle.",
             "6. `tools/campaign_files.py`: these files.", "",
             "All of it is `tools/run_eic_sim.sh --stage hepmc` followed by `tools/campaign_files.py`. The generator commands, with "
-            "`ps.txt` holding `QSq <min> <max>`:", "", "```"]
-    out += [f"{r['command']}   # {d['system']} {d['beams']}, QSq {d['q2'][0]:g} {d['q2'][1]:g}" for d in datasets for r in d["runs"]]
+            "`ps.txt` holding the phase space:", "", "```"]
+    out += [f"{r['command']}   # {d['system']} {d['beams']}, {', '.join([f"QSq {d['q2'][0]:g} {d['q2'][1]:g}", *d['runs'][0]['same']['phase_space']])}" for d in datasets for r in d["runs"]]
     out += ["```", "", "`manifest.json` has the full record of every run and the checksum of every file."]
     return "\n".join(out) + "\n"
 
@@ -215,7 +223,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True, help="campaign directory to write into")
     ap.add_argument("--tag", help="release tag, GCF<major>.<minor>.<patch>, at the commit that generated the runs")
     ap.add_argument("--dev", action="store_true", help="test files, named after the commit instead of a release")
-    ap.add_argument("--process", help="process label (default from the generator: SRC-QE, MF-QE, 3N-QE, SRC-DIS, with -FSI)")
+    ap.add_argument("--process", help="process label (default from the generator: SRC-QE, MF-QE, 3N-QE, SRC-DIS, SRC-JPSI, with -FSI)")
     ap.add_argument("--events-per-file", type=int, default=10000, help="at most this many; a run's files are of equal size")
     args = ap.parse_args()
     if args.events_per_file < 1:

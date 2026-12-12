@@ -1,4 +1,4 @@
-# A few events through the whole ePIC chain on the eic-shell container, at each light-ion setting, and for hadronized DIS:
+# A few events through the whole ePIC chain on the eic-shell container, at each light-ion setting, for hadronized DIS and for J/psi:
 # build the generators, generate, convert, afterburn, npsim, eicrecon, extract, check (tools/validation/check_eic_run.py),
 # and package the events as campaign input (tools/campaign_files.py, which reads its files back).
 # The container is a nightly that changes under us, hence also the weekly run.
@@ -55,6 +55,8 @@ jobs:
           - { name: d_9x130, args: --beams 9x130 --ion d }
           - { name: He3_9x166, args: --beams 9x166 --ion He3 }
           - { name: DIS_d_10x110, args: --beams 10x110 --ion d --generator genDIS --no-cuts --hadronize }
+          # J/psi weights are very uneven: 20000 attempts would be worth less than 10 events
+          - { name: JPsi_He3_9x166, args: --beams 9x166 --ion He3 --generator genElectro --no-cuts --attempts 1000000 }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
@@ -70,7 +72,7 @@ jobs:
           platform-release: eic_xl:${{ env.release }}
           # two chunks, so that a chunk boundary is covered
           run: |
-            tools/run_eic_sim.sh ${{ matrix.args }} --attempts 20000 --unweight 10 --chunk-size 5 \
+            tools/run_eic_sim.sh --attempts 20000 ${{ matrix.args }} --unweight 10 --chunk-size 5 \
               --jobs 2 --reco-jobs 2 --out ci_${{ matrix.name }}
       - name: Extract and check
         uses: eic/run-cvmfs-osg-eic-shell@v1.6.0

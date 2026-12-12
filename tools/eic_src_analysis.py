@@ -107,7 +107,8 @@ def final_nucleons(gen_path, nums):
     """Per event: {role: (index among the primaries after the electron, final PDG)}, (-1, 0) when absent.
 
     genQE trees: the converter writes e', lead, recoil, [remnant]. genDIS: e', recoil, [remnant], and after
-    them the struck system's hadrons if run with --hadronize. Particle-list trees (genQE_FSI, genQE_3N_FSI): the highest-momentum
+    them the struck system's hadrons if run with --hadronize. genElectro: e', the outgoing nucleon (lead),
+    recoil, [remnant], and the J/psi's leptons. Particle-list trees (genQE_FSI, genQE_3N_FSI): the highest-momentum
     nucleon descended from the generated lead (parentRole 0), recoil (1) or second recoil (2, 3N);
     none if the cascade absorbed it.
     """
@@ -250,10 +251,12 @@ def extract_file(sim_path):
         st = ak.to_numpy(s[mc[0]][k])
         prim = np.flatnonzero(st == 1)
         anc = ancestors(st, ak.to_numpy(s[mc[2]][k]), ak.to_numpy(s[mc[3]][k]), ak.to_numpy(s[mc[4]][k]))
-        # hadrons of genDIS's struck system (tools/hadronize): daughters of a string
+        # hadrons of genDIS's struck system (tools/hadronize) and leptons of genElectro's J/psi: daughters of a string
+        # or of the J/psi
         pdg_all, pb, pe = (ak.to_numpy(s[mc[i]][k]) for i in (1, 2, 3))
         par = ak.to_numpy(s[mc[4]][k])
-        hadron = np.array([bool(np.any(pdg_all[par[pb[j]:pe[j]]] == 92)) for j in prim], bool)
+        from_ = lambda pdg_: np.array([bool(np.any(pdg_all[par[pb[j]:pe[j]]] == pdg_)) for j in prim], bool)  # noqa: E731
+        hadron, lepton = from_(92), from_(443)
         row = {"num": num, "n_primaries": len(prim), "n_hadrons": int(hadron.sum())}
         ev_roles = roles[num]
         pick = lambda pr_, j: pr_[1 + j] if 0 <= j and 1 + j < len(pr_) else -2  # noqa: E731
@@ -275,7 +278,7 @@ def extract_file(sim_path):
             n_known = 1 + max((j for j, _ in ev_roles.values() if j >= 0), default=-1) + 1
             mom = [ak.to_numpy(s[f"MCParticles/MCParticles.momentum.{c}"][k]) for c in "xyz"]
             ev = []
-            for j in prim[n_known:][~hadron[n_known:]]:
+            for j in prim[n_known:][~(hadron | lepton)[n_known:]]:
                 hits = []
                 for c in TRACKERS:
                     z = ak.to_numpy(s[f"{c}/{c}.position.z"][k])[ak.to_numpy(s[f"_{c}_particle/_{c}_particle.index"][k]) == j]
@@ -309,6 +312,19 @@ def extract_file(sim_path):
                 if len(hit_):
                     ri = int(r["_ReconstructedParticleAssociations_rec/_ReconstructedParticleAssociations_rec.index"][q][hit_[0]])
                     row["e_eop"], row["e_eta_reco"] = electron_eop(r, q, ri, ids)
+            if lepton.sum() == 2 and ridx is not None:  # J/psi -> l+ l-: mass of the two associated tracks
+                trk = ak.to_numpy(r["_ReconstructedChargedParticleAssociations_sim/_ReconstructedChargedParticleAssociations_sim.index"][q])
+                tri = ak.to_numpy(r["_ReconstructedChargedParticleAssociations_rec/_ReconstructedChargedParticleAssociations_rec.index"][q])
+                p4, ml = [], 0.000511 if abs(pdg_all[prim[lepton][0]]) == 11 else 0.105658
+                for j in rprim[lepton]:
+                    p3 = [float(r[f"MCParticles/MCParticles.momentum.{c}"][q][j]) for c in "xyz"]
+                    row[f"l{'+' if len(p4) == 0 else '-'}_eta"] = float(np.arcsinh(p3[2] / np.hypot(p3[0], p3[1])))
+                    m = np.flatnonzero(trk == j)
+                    v = [float(r[f"ReconstructedChargedParticles/ReconstructedChargedParticles.momentum.{c}"][q][int(tri[m[0]])])
+                         for c in "xyz"] if len(m) else [np.nan] * 3
+                    p4.append([*v, np.sqrt(ml**2 + np.dot(v, v))])
+                tot = np.sum(p4, 0)
+                row["mll_reco"] = float(np.sqrt(tot[3] ** 2 - tot[:3] @ tot[:3]))
             for role in ev_roles:
                 j = ridx[role] if ridx else -2
                 sim_of = lambda c: ak.to_numpy(r[f"_{c}_sim/_{c}_sim.index"][q])  # noqa: E731
@@ -440,6 +456,11 @@ def extract(run, jobs):
         run_kind = "DIS"
         g = gt.arrays(["pe", "q", "pRec", "rec_type", "lead_type", "p1_onshell", "E1_onshell", "weight"], library="np")
         gen_roles = {"rec": ("pRec", "rec_type")}
+    elif "pMeson" in names:
+        run_kind = "JPSI"
+        g = gt.arrays(["pe", "pBaryon", "pRec", "q", "lead_type", "rec_type", "weight"], library="np")
+        g["weight"] = g["weight"] * conv["jpsi_decay"]["branching_ratio_in_weight"]
+        gen_roles = {"lead": ("pBaryon", "lead_type"), "rec": ("pRec", "rec_type")}
     else:
         run_kind = "2N"
         g = gt.arrays(["pe", "pLead", "pRec", "q", "lead_type", "rec_type", "weight"], library="np")
@@ -464,7 +485,7 @@ def extract(run, jobs):
         out[f"{role}_p_irf"] = np.linalg.norm(p, axis=1)
         out[f"{role}_theta_mrad"], out[f"{role}_p_lab"] = boost_angles(p, a, beams["ion_momentum_per_nucleon_GeV"], m)
     qv = g["q"][num]
-    if "lead" in gen_roles:
+    if "lead" in gen_roles and run_kind != "JPSI":
         # missing momentum and energy of the struck nucleon (PRC 105, 034001 Fig. 7 cuts):
         # p_miss = |p_lead - q|, E_miss = omega - T_lead - T_(A-1), with T_(A-1) = recoil energy of the A-1 system
         pl = g[gen_roles["lead"][0]][num]
@@ -499,7 +520,7 @@ def extract(run, jobs):
             r.pop("evap", None)
     keys = sorted({k for r in rows for k in r if k != "num"})
     for k in keys:
-        mom = k.endswith(("_px", "_py", "_pz", "_eop", "_eta_reco"))  # NaN when absent
+        mom = k.endswith(("_px", "_py", "_pz", "_eop", "_eta_reco", "_eta", "mll_reco"))  # NaN when absent
         out[k] = np.array([r.get(k, np.nan if mom else False) for r in rows])
     for role in ("lead", "rec", "rec2"):
         for kind in ("true", "reco"):
@@ -512,7 +533,7 @@ def extract(run, jobs):
             if (run / "run.json").exists() else None,
             "zdc_reco": json.loads((run / "zdc_reco.json").read_text()) if (run / "zdc_reco.json").exists() else None}
     np.savez_compressed(run / "analysis_events.npz", meta=json.dumps(meta), **out)
-    need = {"2N": 3, "3N": 4, "DIS": 2}[run_kind]  # e' + nucleons (mean field: e' + one nucleon)
+    need = {"2N": 3, "3N": 4, "DIS": 2, "JPSI": 5}[run_kind]  # e' + nucleons (mean field: e' + one nucleon)
     bad = int(np.sum((out["n_primaries"] < need) & (out.get("rec_type", np.ones(len(num))) != 0)))
     print(f"{run.name}: {len(num)} events -> analysis_events.npz (reco matched {out['reco'].mean():.3f}"
           f"{f', {bad} events with < 3 primaries' if bad else ''})")
@@ -874,6 +895,9 @@ def plots(settings, outdir, lumi_nb_inv, transparency=None, cc1="fixed"):
         fig.subplots_adjust(wspace=0, hspace=0)
         fig.savefig(outdir / fname)
         plt.close(fig)
+
+    if run_kind == "JPSI":
+        sys.exit("plots: there are no J/psi figures; analysis_events.npz has the leptons' eta and the reconstructed mass")
 
     if run_kind == "3N":
         # 3N SRC: how often 0, 1 or 2 of the recoils are detected far forward (hit level), by recoil-pair type,
